@@ -1,0 +1,2988 @@
+WARNING: Parts of this file contain gameplay SPOILERS!
+
+Patching code in source vs. binary
+----------
+Many of the patches seen here were initially made years ago to the binary program itself, first in MagerValp's "Gold" edition and later in his "Remastered" edition. These patches had to be very careful not to add or remove bytes, as that would cause problems with Jump and Branch instructions elsewhere in the program.
+
+Since I have reconstructed full assembly source for the entire game, I found it more expedient (and byte-saving) in many cases to simply alter the source in-place and recompile, allowing Jump and Branch instructions to be recalculated by the assembler. The byte saving was necessary due to the tighter memory constraints imposed by the presence of DOS, which wasn't an issue on the C64 where there was plenty of unused memory to fit the patches and trainers. However, this means that any binary-patching mods you may find elsewhere will not work properly with this edition. I encourage you instead to fork the project and re-implement those mods in the source.
+
+Patching binary data
+----------
+Some files represent game-specific data, not 6502 Assembly code. These files can be patched with '.prg.patch' files in this project.
+
+The offsets listed in these patch files are relative to the .PRG files that are generated while building this project. As you can see, these offsets will be different from what you'd find by inspecting the byte streams directly on the Apple II:
+
+* `[ADDRESS][LENGTH][DATA...]` on Apple disk
+* `[ADDRESS][DATA...]` in project .PRG file
+* `[DATA...]` in Apple memory
+
+Apple DOS 3.3 includes both the 2-byte load address and the 2-byte length of the data as the first 4 bytes of the on-disk byte stream. So if you're browsing with a sector editor, you need to add 2 to the offsets listed in my patch files.
+
+When extracted to a modern file system, the 2-byte load address is retained but the length is omitted, being implicit in the file size. This is done to make it easy for viewing in [Regenerator 1.7](https://csdb.dk/release/?id=149429) which expects this file format for .PRG files.
+
+Once loaded in Apple II memory, only the data is present. The address and length are both implicit. So if you're browsing memory with a debugger, you need to subtract 2 from the offsets listed in my patch files.
+
+Save Compability
+----------
+The file format for saved games is preserved. The Britannia disk for this edition and the retail edition can be freely exchanged, even while the game is running. The one exception is a game saved in the dungeon: the retail edition will improperly interpret that file and behave erratically if you attempt to load it.
+
+
+OVERVIEW OF CHANGES
+----------
+**KEY:**
+- (M) = ported from MagerValp's edition for C64
+- (G) = implemented by Gugler, his own discovery
+- (E) = implemented by Gugler, from external report
+
+### Critical Bugs
+- (M) Stack overflow if attacked by wandering monsters.
+- (M) Stack overflow if attacked by bridge trolls.
+- (M) Stack overflow if entire party is killed.
+- (G) Stack overflow every moongate jump.
+- (G) Stack overflow using Ztats during combat.
+- (G) Stack overflow using Z-down spell at bottom of dungeon.
+- (G) Stack underflow if characters attempt to take different exits from dungeon room.
+- (G) Morning after inn wakes sleeping characters with invalid status 'A'.
+- (G) Crash in healer if refuse to donate blood while elevated in sacrifice.
+- (E) Stack overflow if kicked out of Codex.
+
+### Other Errors
+- (M) Some dungeon rooms lack proper entry placements and/or triggers.
+- (M) Boarding a ladder-up spawns a frigate on the surface.
+- (M) Entering towne while in a balloon should not be allowed.
+- (M) Lord British "HELP" repeats early-game text every 10,000 moves.
+- (M) Thevel behaves as a regular "Joe", his valuable hints are inaccessible.
+- (M) Shrines never give the 2- and 3-cycle hints.
+- (M) Gate guards at Serpent's Hold behave as if they were Baron Sentri.
+- (G) Cannot talk to the healer in Serpent's Hold castle.
+- (G) Enemy strength for non-monsters was calculated wrong.
+- (G) NPC questions worded as humility tests were not flagged to affect virtue.
+- (G) Wrong virtue rewarded for donating gold.
+- (G) Balloon can land on illegal terrain by quitting game and rebooting.
+- (G) Player can be attacked by bridge trolls while drifting across in the balloon.
+- (G) Completion of skull quest grants awards to wrong area of memory.
+- (G) Using skull in dungeon only immobilizes wandering monsters, doesn't kill them.
+- (G) Skull use in battlefield should affect combatants, not clear outer world of wandering monsters.
+- (G) Skull cannot be used in *any* dungeon rooms; fixed to behave normally except in abyss, where it is disallowed entirely.
+- (G) Packed image corrupted if header happens to end on page boundary (did not occur with retail alignment).
+- (G) Mockingboard activation menu disables second card if first one is invalid.
+- (G) New music doesn't fully initialize every channel.
+- (G) Demo music silently overruns table until Mockingboard is activated.
+
+### Cosmetic Mistakes
+- (M) Combat animations are erratic for certain types of foe.
+- (M) Spelling, capitalization, and grammar.
+- (G) Katrina prints both excuses if virtue is too low ("Thou art not humbleexperienced enough").
+- (G) Ztats display of 3-part key is truncated if you have bell or book but not candle.
+- (G) Ankh doesn't immediately update after attacking townsfolk and losing virtues.
+
+### Enhancements
+- (M) Allow quit-&-save in dungeon.
+- (M) Select an active character in combat for faster exploration in dungeon rooms.
+- (M) Trainer menu to optionally enable cheat codes.
+- (M) Trainers for free items.
+- (M) Trainer to steer the balloon.
+- (M) Trainer to avoid combat.
+- (M) Trainer to enable rapid movement around the world.
+- (M) Trainer to disable the idle "pass" timer.
+- (M) Trainer to ask confirmation before exiting a towne.
+- (G) Buy-back weapon at half price doesn't carry the hundreds place (optional fix with trainer).
+- (G) Library shelf lettering makes one puzzle somewhat awkward.
+- (G) Gender question did not support non-binary; add a neutral symbol.
+- (G) Campfire behaves more sensibly in combat.
+- (G) Ctrl+V turns music on and off during play, if Mockingboard was activated in pre-game Options menu.
+
+### Space Optimizations
+- (pending documentation)
+
+### Discarded Changes
+- (G) Auto-resurrect the main player.
+- (G) Enforce limit on character-class foes
+
+
+***
+# CRITICAL BUGS
+
+***
+## Stack overflow if attacked by wandering monsters.
+
+### Symptom
+Being attacked on the world map allocates memory on the stack that it does not release. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+The 'player_attacked' routine is entered by JSR. If it decides the player gets attacked, it aborts the calling frame and exits via JMP 'do_attack'.
+
+While it does already pop the calling frame, it neglects to honor the fact that the caller 'mobs_act' is ALSO entered by JSR from 'cmd_done'. At the moment of aborting, the callstack is TWO frames deep. We must add an additional pop to prevent leaking a frame on the stack.
+
+```
+cmd_done:
+[...]
+$63DB: 20 B5 6B            JSR check_water_hazards
+$63DE: 20 2E 66            JSR spawn_monsters
+$63E1: 20 7A 67            JSR mobs_act         <--- FRAME 1
+$63E4: 20 B5 6B            JSR check_water_hazards
+
+
+mobs_act:
+$677A: A5 0B               LDA game_mode
+
+$677C: C9 01               CMP #mode_world
+$677E: D0 03               BNE +
+$6780: 4C 92 67            JMP mobs_act_world ; <-- JMP[W], still FRAME 1
+
+$6783: C9 02       +       CMP #mode_towne
+$6785: D0 03               BNE +
+$6787: 4C E8 69            JMP mobs_act_towne ; <-- JMP[T], still FRAME 1
+[...]
+
+mobs_act_world:
+[...]
+$67A2: A2 07               LDX #object_mobs_max
+$67A4: BD 60 EE    @next   LDA object_tile_type,X
+[...]
+$67BF: 20 D3 67            JSR mob_world_take_turn ; <-- FRAME 2[W]
+[...]
+mob_world_take_turn:
+[...]
+$67DE: 20 2C 6D            JSR manhattan_dist_foe
+$67E1: C9 02               CMP #$02
+$67E3: B0 28               BCS check_range
+player_attacked:
+[...]
+$67E8: 20 21 08            JSR j_primm
+$67EB: 8D C1 D4 D4 [...]   .BYTE "ATTACKED BY"
+$67F9: 20 4A 84            JSR print_attacker_name
+[...]
+$6808: 68                  PLA     ; <-- POP FRAME 2, lo byte
+$6809: 68                  PLA     ; <-- POP FRAME 2, hi byte
+$680A: 4C 63 47            JMP do_attack
+
+
+mobs_act_towne:
+[...]
+$69F8: BD C0 EE            LDA npc_movement_ai,X
+$69FB: F0 2D               BEQ @no_move
+$69FD: 30 18               BMI @toward_player
+[...]
+@toward_player:
+$6A17: 20 58 6D            JSR manhattan_dist_towne
+$6A1A: C9 02               CMP #$02
+[...]
+$6A27: 20 E5 67            JSR player_attacked    ; <-- FRAME 2[T]
+```
+
+### Fix
+The correct fix is to pop an additional frame before exiting via JMP.
+
+```
+$6806: 68                  PLA     ; not returning from JSR in "mobs_act" (world or towne)
+$6807: 68                  PLA     ; 
+$6808: 68                  PLA     ; BUGFIX: not returning from JSR in "cmd_done" either
+$6809: 68                  PLA     ; 
+$680A: 4C 63 47            JMP do_attack
+```
+
+***
+## Stack overflow if attacked by bridge trolls.
+
+### Symptom
+Being attacked by bridge trolls allocates memory on the stack that it does not release. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+At the end of each player turn, the routine 'tile_effect' is entered by JSR. Effects from lava, swamp, magic fields, dungeon traps, and wind are applied at this time, all exited by RTS.
+
+This routine also checks whether a player is standing on a bridge on the world map. There is a random chance to be attacked by trolls at this time. In this case, the routine is exited by JMP 'init_combat', aborting the ordinary turn sequence. It neglects to pop the call frame, though.
+
+### Fix
+The correct fix is to pop one frame before exiting via JMP.
+
+```
+tile_effect:
+[...]
+$641A: 20 21 08            JSR j_primm
+$641D: 8D C2 D2 C9 [...]   .BYTE "BRIDGE TROLLS!"
+[...]
+$643E: 68                  PLA     ; BUGFIX
+$643F: 68                  PLA     ; BUGFIX
+$6440: 4C A1 6F            JMP init_combat
+```
+
+***
+## Stack overflow if entire party is killed.
+
+### Symptom
+The code file "SAVE" is run whenever no party members are left alive, followed by a JMP to 'cmd_done'. No accommodation is made for how deep the current call stack might be, so those frames remain on the stack, never unpopped. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+There are several situations that can result in a total party kill (TPK) event; pretty much any time damage is applied. It is therefore very difficult to know exactly how many call frames should be popped. Here are some of the known situations, which vary from 1 to 4 frames deep:
+
+* check_water_hazards > enter_whirlpool > damage_party, "thy ship sinks"
+* check_water_hazards > enter_twister > damage_party, "thy ship sinks"
+* mobs_act > mob_world_take_turn, fire_cannon_pirate > damage_party, "thy ship sinks"
+* mobs_act > mob_world_take_turn > fire_red_missile > damage_party, "thy ship sinks"
+* cmd_done > anyone_awake, all dead
+* cmd_done, next_turn > anyone_awake, all dead
+
+Rather than spend the effort to unwind the stack, we can take advantage of the knowledge that 'cmd_done' is the top-most frame from which nothing ever RTS, and simply reset the stack to be completely empty.
+
+### Fix
+Setting the stack register to $FF puts it all the way at the bottom. There is no "load S" instruction, but we can load X and transfer directly from X to S.
+
+```
+src/patchedgame/program/ULT4.s
+
+$84BF: A9 02               LDA #disk_britannia
+$84C1: 20 42 08            JSR j_request_disk
+$84C4: 20 1B 08            JSR j_primm_cout
+$84C7: 84 C2 CC CF [...]   .BYTE "BLOAD SAVE,A$8800"
+$84DB: 20 00 88            JSR $8800
+$84DE: A9 01               LDA #music_explore
+$84E0: 20 20 03            JSR music_ctl
+$84E3: A2 FF               LDX #$FF    ; BUGFIX
+$84E5: 9A                  TXS         ; BUGFIX
+$84E6: 4C 75 63            JMP cmd_done
+```
+
+***
+## Stack overflow every moongate jump.
+
+### Symptom
+Entering a moongate allocates memory on the stack that it does not release. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+The moongate subroutine 'check_enter_moongate' first checks whether a moongate is present in the target tile. If not, it returns with RTS, but if so, it teleports and continues with 'JMP cmd_done', leaking the return address on the stack. The special shrine teleport also leaks in the same way.
+
+It is correct to treat this as the tail section of a proper subroutine, rather than always exiting via JMP, because movement by galloping horse needs to call it twice. For example, the routine for moving west is shown here:
+
+```
+$4476: A5 14               LDA horse_mode
+$4478: F0 06               BEQ +   ; if not galloping, skip extra move
+$447A: 20 B6 44            JSR @try_move
+$447D: 20 4B 08            JSR j_update_view
+$4480: 20 B6 44    +       JSR @try_move
+$4483: 4C 75 63            JMP cmd_done
+```
+Game design further dictates that the second 'try_move' be skipped if the first one enters a moongate. Rather than patching code for all four directional movements to conditionally branch, it is simpler to just patch the common moongate routine to pop and discard the return address before JMP when teleporting.
+
+### Fix
+After the routine determines there is a moongate, it is committed to teleporting and we know it must exit with JMP instead of RTS. The next step, which determines whether it is a gate-to-gate jump or entry into a shrine, can be re-written to use fewer bytes, making room for the stack pop.
+
+Since not every phase pair is possible (Trammel is never 3 when Felucca is 6, for example), we find that `Trammel * 2 + Felucca == 12` if and only if both are 4.
+```
+src/patchedgame/program/ULT4.s
+
+ORIGINAL
+$877A: A5 12               LDA moon_phase_trammel
+$877C: C9 04               CMP #$04
+$877E: D0 1A               BNE gate_to_gate
+$8780: A5 13               LDA moon_phase_felucca
+$8782: C9 04               CMP #$04
+$8784: D0 14               BNE gate_to_gate
+
+PATCHED
+$8780: 68                  PLA 
+$8781: 68                  PLA 
+$8782: A5 12               LDA moon_phase_trammel
+$8784: 0A                  ASL     ;implicit CLC
+$8785: 65 13               ADC moon_phase_felucca
+$8787: C9 0C               CMP #$0C
+$8789: D0 14               BNE gate_to_gate
+```
+
+Bonus savings: the new routine is 1 byte smaller than the original.
+
+***
+## Stack overflow using Ztats during combat.
+
+### Symptom
+Using the Ztats command during combat allocates memory on the stack that it does not release. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+The "Ztats" routine begins at $5E00, as listed in the alphabetic command table. Like most other commands, it is entered by JMP and exits by 'JMP cmd_done'.
+```
+src/patchedgame/program/ULT4.s
+
+cmd_table:  [...]
+$4265: 00 5E               .WORD cmd_ztats
+
+cmd_ztats:
+$5E00: 20 21 08            JSR j_primm
+$5E03: DA F4 E1 F4 F3 A0 E6 EF F2 AD 00   .BYTE "Ztats for-"
+$5E0E: 20 5D 08            JSR j_getplayernum
+[...]
+zstats_for_player:
+$5E1F: 20 69 08            JSR j_clearstatwindow
+$5E22: 20 5D 63            JSR save_cursor
+[...]
+```
+During combat, a separate command table is used. This one enters the same routine but at a slightly later point ($5E1F) to skip asking which player. It enters via JSR to append an epilogue that changes the exit JMP to 'combat_cmd_done', but this logic is flawed in two ways: 1) since Ztats has no RTS, JSR pushes an address that is never popped; 2) since it never returns here, the epilogue is never called.
+```
+combat_cmd_table:  [...]
+$78B7: CB 7D               .WORD combat_cmd_ztats
+
+combat_cmd_ztats:
+$7DCB: 20 21 08            JSR j_primm
+$7DCE: DA F4 E1 F4 F3 8D 00   .BYTE "Ztats"
+$7DD5: 20 1F 5E            JSR zstats_for_player  ; NEVER RETURNS
+$7DD8: 20 45 08            JSR j_update_status    ; DEAD CODE [1]
+$7DDB: 20 F2 84            JSR invert_player_name ; DEAD CODE [2]
+$7DDE: 4C 1E 72            JMP combat_cmd_done    ; DEAD CODE [3]
+
+```
+The second flaw is harmless because it turns out this epilogue is unnecessary. The Ztats routine itself calls those two JSR's in its own epilogue, so they are not missed; furthermore, the regular 'cmd_done' already delegates to 'combat_cmd_done' when it detects combat mode is active.
+```
+quit_view:
+$5FD1: 20 69 08            JSR j_clearstatwindow
+$5FD4: 20 45 08            JSR j_update_status    ; [1]
+[...]
+$5FDF: 20 F2 84            JSR invert_player_name ; [2]
+$5FE2: 4C 75 63    @done   JMP cmd_done
+
+cmd_done:
+$6375: 20 9B 84            JSR anyone_awake
+$6378: A5 0B               LDA game_mode  ;combat modes are all negative numbers (high bit $80 set)
+$637A: 10 03               BPL :+
+$637C: 4C 1E 72            JMP combat_cmd_done    ; [3]
+```
+
+### Fix
+The simplest fix is a one-byte patch to replace JSR with JMP and avoid pushing anything unnecessary onto the stack.
+```
+$7DD5: 4C 1F 5E            JMP zstats_for_player  ; NEVER RETURNS
+```
+
+***
+## Stack overflow using Z-down spell at bottom of dungeon.
+
+### Symptom
+Casting this spell when the player is already at the bottom level of a dungeon allocates memory on the stack that it does not release. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+All exit conditions from this command handler lead to either JMP $41D0 (done) or JMP $4EEB (failed), except in the case identified above in which JSR is erroneously used.
+
+This seems like a simple clerical error.
+
+### Fix
+The correct fix is a one-byte patch to replace JSR with JMP.
+```
+src/patchedgame/program/ULT4.s
+
+spell_z_down:
+[...]
+$4E2E: 20 EB 4E            JSR $4EEB  ;MISTAKE
+$4E2E: 4C EB 4E            JMP $4EEB  ;FIX
+```
+
+***
+## Stack underflow if characters attempt to take different exits from dungeon room.
+
+### Symptom
+In a dungeon room, all players must use the "same exit". It is not allowed for one character to exit north if another has already exited west, for example. If that is attempted, the rejection logic unnecessarily releases memory from the stack. Eventually the stack may have nothing left to release, resulting in a crash.
+
+### Analysis
+Rejecting a move means "aborting" the command routine. Instead of RTS, which would allow the caller to proceed with the rest of the logic for that command, the rejection pops the return address off the stack and jumps directly to the command's end.
+
+However, the combat 'try_move' handler at $7923 is not entered via JSR, and does not exit via RTS at any time. It has multiple exit points for various conditions such as "SLOW PROGRESS", normal movement, or fleeing. Each one exits by 'JMP combat_cmd_done'. It is therefore unnecessary and incorrect for the abort to pop anything off the stack. Possibly this logic was leftover from an earlier draft, in which the message display may once have been a JSR subroutine, but this is not the case in the final retail edition.
+```
+src/patchedgame/program/ULT4.s
+
+$7A03: 68                  PLA 
+$7A04: 68                  PLA 
+$7A05: 20 21 08            JSR j_primm
+$7A08: [...]               .BYTE "ALL MUST USE THE SAME EXIT!"
+$7A25: A9 01               LDA #sound_blocked
+$7A27: 20 54 08            JSR j_playsfx
+$7A2A: 4C 1E 72            JMP combat_cmd_done
+```
+
+### Fix
+Simply remove both PLA instructions, or replace them with NOP.
+```
+$7A03: EA                  NOP 
+$7A04: EA                  NOP 
+```
+
+***
+## Morning after inn wakes sleeping characters with invalid status 'A'.
+
+Also known as "A is for Zombie".
+
+### Symptom
+Any character that is already sleeping (with status 'S') before resting at an inn acquires the undefined status 'A' upon waking. This effectively removes them from play.
+
+### Analysis
+Status code 'A' might be a relic from an earlier design when the opposite of Sleeping could have been Awake. This is pure conjecture, but it seems plausible that "Awake" was changed mid-development to "Good" as a more general term for neither sleeping, poisoned, nor dead.
+
+In the final design, status 'A' has no meaning. Such a player is neither dead nor alive; the subroutine that checks "is alive" looks explicitly for status 'G', 'S', or 'P'. That player cannot be hurt because damage routines only affect alive players. They don't even appear in combat because only alive players are placed on the field. Neither will the presence of a zombie prevent a TPK (total party kill) event, since that code also checks if any players are alive.
+
+The zombie player cannot be brought back to normal by any mundane magic; the spells for "Awake", "Cure", and "Resurrect" check for 'S', 'P', and 'D' status, respectively. Only a visit to Lord British will restore this player to status 'G', since that routine affects all players except those that are dead (status 'D') ... and zombies are not dead.
+
+### Fix
+The inn should replace 'S' status with 'G' instead of 'A'. This is simple to achieve with a 1-byte patch.
+```
+src/patchedgame/towne/SHP6.s
+$8A65: 20 B2 8E            JSR is_alive
+$8A68: 30 25               BMI @skip
+$8A6A: A0 12               LDY #player_status
+$8A6C: B1 FE               LDA (ptr1),Y
+$8A6E: C9 D3               CMP #'S'
+$8A70: D0 04               BNE @recover_hp
+$8A72: A9 C1               LDA #'A'   ; <-- 'G', $C7
+$8A74: 91 FE               STA (ptr1),Y
+```
+
+***
+## Crash in healer if refuse to donate blood while elevated in sacrifice.
+
+### Symptom
+When you have enough sacrifice points, and enough health points, talking with a healer shop will prompt you to donate blood. If you refuse, the game will very likely crash.
+
+### Analysis
+There is code missing from the end of the SHP5 file. It is present in the disk sector, but the file length value is truncated.
+
+It is not clear to me whether the retail edition actually shipped like this, or if it was an errant value that emerged when capturing the disk contents into modern media storage or when disabling the copy protection with 4am's toolset. Fortunately the missing data was easily found, and could be restored painlessly.
+
+### Fix
+The restored code looks like this:
+
+```
+@lost_an_eighth:
+$8EBF: 20 21 08            JSR j_primm
+$8EC2: 8D D4 C8 CF         .BYTE $8D, "THO"
+$8EC6: D5 A0 C8 C1         .BYTE "U HA"
+$8ECA: D3 D4 A0 CC         .BYTE "ST L"
+$8ECE: CF D3 D4 8D         .BYTE "OST\n"
+; truncated here
+$8ED2: C1 CE A0 C5         .BYTE "AN E"
+$8ED6: C9 C7 C8 D4         .BYTE "IGHT"
+$8EDA: C8 A1 8D 00         .BYTE "H!\n", 0
+$8EDE: A4 D9               LDY zp_save_reg
+$8EE0: A9 99               LDA #$99
+$8EE2: 4C B0 8E            JMP @continue
+```
+
+
+***
+## Stack overflow if kicked out of Codex.
+
+### Symptom
+There are only two exit conditions from the Codex: pass all the tests and win the game, or fail any single test and be returned to the surface. Failing a test leaves memory on the stack. Eventually the stack may run out of space, resulting in a crash.
+
+### Analysis
+It is actually entering the Codex that causes this memory to be lost, not the failing of the tests.
+
+The version of DOS 3.3 included with Ultima IV leaves 2 call frames on the stack whenever the "BRUN" command is used. There are a few files loaded and run in this fashion:
+
+* *BOOT* - does not pop the frames.
+* *NEWGAME* - does not pop the frames.
+* *ULT4* - does not pop the frames.
+* *END* - does not pop the frames.
+* *HELP* - pops the frames upon entry.
+* *LORD* - pops the frames when entered from HELP, which uses BRUN LORD. Does not pop frames when entered from ULT4, which uses BLOAD LORD.
+
+LORD is the most interesting case. Here are the relevant entries:
+```
+src/patchedgame/britannia/LORD.s
+
+;Entry point from HELP via BRUN
+$8800: 68                  PLA 
+$8801: 68                  PLA 
+$8802: 68                  PLA 
+$8803: 68                  PLA 
+$8804: 4C 8F 89            JMP next_question
+;Entry point from ULT4 via BLOAD, JSR
+$8807: A5 15               LDA player_has_spoken_to_lb
+$8809: D0 05               BNE @check_alive
+$880B: E6 15               INC player_has_spoken_to_lb
+$880D: 4C D1 96            JMP lb_intro
+
+src/patchedgame/britannia/HELP.s
+return_to_main_conv
+$90EF: A9 00               LDA #music_off
+$90F1: 20 20 03            JSR music_ctl
+$90F4: 20 1B 08            JSR j_primm_cout
+$90F7: 84 C2 D2 D5 [...]   .BYTE "BRUN LORD,A$8800"
+
+src/patchedgame/program/ULT4.s
+$5B62: 20 1B 08            JSR j_primm_cout
+$5B65: 84 C2 CC CF [...]   .BYTE "BLOAD LORD,A$8800"
+$5B79: A9 C2               LDA #music_British
+$5B7B: 20 20 03            JSR music_ctl
+$5B7E: 20 07 88            JSR talk_lord_british
+```
+
+### Fix
+The BOOT, NEWGAME, and ULT4 files are only run once each. Since these cannot accumulate and present no risk of overflow, I left them alone.
+
+The HELP and LORD files correctly clean themselves up already.
+
+The END file is the only one needing adjustment. The correct solution is to pop the extraneous frames immediately upon entry. Each frame is a 16-bit address, so it takes two 8-bit pop instructions per frame.
+
+```
+src/patchedgame/underworld/END.s
+
+;BUGFIX prepended
+$8800: 68                  PLA 
+$8801: 68                  PLA 
+$8802: 68                  PLA 
+$8803: 68                  PLA 
+;proceed with original entry code
+$8804: 2C 8B C0            BIT hw_LCBANK1
+$8807: 2C 8B C0            BIT hw_LCBANK1
+$880A: 20 1B 08            JSR j_primm_cout
+$880D: 84 C2 CC CF [...]   .BYTE "BLOAD CSTRING,A$4000"
+```
+
+
+***
+# OTHER ERRORS
+
+***
+## Some dungeon rooms lack proper entry placements and/or triggers.
+
+[This section pending analysis. I did not implement the fix and need to study what was done and why.]
+```
+patches/underworld/DNG.bin.patch
+```
+
+***
+## Boarding a ladder-up spawns a frigate on the surface.
+
+### Symptom
+In a dungeon, move to a location that has only a ladder up (not both up and down). Press the 'B' key to attempt the "Board" command. The response "Board frigate!" will be printed, although nothing obvious happens. Upon exiting the dungeon, however, the player will find themselves aboard a new frigate.
+
+This can be convenient at Covetous, which borders the ocean, but for other dungeons the frigate will be landlocked and useless.
+
+### Analysis
+An unboarded transport—such as frigate, horse, or balloon—is stored in the object table as a type value and X,Y coordinate location. Once boarded, the tile is removed from the object table and the 'player_transport' variable is set to that type. Exiting a transport clears that variable and creates a new entry in the object table for it at the current location. Thus, a boarded transport only exists in the value of that one variable.
+
+The 'cmd_board' routine only checks the tile type at the player's current coordinate. It does not check whether the current map is the world map.
+
+By coincidence, the dungeon tile value for a ladder up matches the tile type for a frigate ($10). The 'cmd_board' routine recognizes this as a legitimate form of transport, dutifully searches the object table to remove the matching transport at the player's location, doesn't find one, but nonetheless changes the 'player_transport' variable to match the tile where the player is standing.
+
+The dungeon logic ignores that variable, so it does not manifest until the player returns to the surface.
+
+### Fix
+Add a few instructions to the 'cmd_board' routine to disallow boarding a frigate unless currently on the world map.
+
+```
+@board_ship:
+$47DC: A5 0A               LDA current_location    ;loc_world = $00
+$47DE: D0 F9               BNE @nothing_boardable  ;branch if non-zero
+$47E0: A9 10               LDA #tile_ship_first
+$47E2: 20 3D 48            JSR do_board
+```
+
+
+***
+## Entering towne while in a balloon should not be allowed.
+
+### Symptom
+While flying in a balloon, press "E" to enter a towne or castle just as the balloon floats above it. The game will permit you to enter the towne but you'll still be in the balloon, unable to exit it because you're aloft, unable to land because you're not over grass, and unable to drift because there is no wind! You'll be trapped in the balloon with no option but to reboot the game disk.
+
+### Analysis
+The 'cmd_enter' routine can be altered to disallow the action while aboard a balloon. The patch must be selective to only check explicitly for balloon, because we still need to allow entering a towne while riding a horse.
+
+### Fix
+```
+src/patchedgame/program/ULT4.s
+
+cmd_enter:
+$5002: 20 21 08            JSR j_primm
+$5005: C5 EE F4 E5 [...]   .BYTE "Enter"
+$500C: A5 0A               LDA current_location
+$500E: F0 0E               BNE @not_allowed        ; BUGFIX
+$5010: A5 0E               LDA player_transport    ; BUGFIX
+$5012: C9 18               CMP #tile_balloon       ; BUGFIX
+$5014: F0 03               BNE :+                  ; BUGFIX
+$5016: 20 B2 41            JMP done_cant           ; BUGFIX
+$5019: A2 20       :       LDX #object_last
+$501B: CA          @next   DEX 
+$501C: 10 03               BPL :+
+@not_allowed:
+$501E: 4C 51 41            JMP done_what
+```
+
+***
+## Lord British "HELP" repeats early-game text every 10,000 moves.
+
+### Symptom
+When talking with Lord British, asking him "HELP" will yield different messages appropriate to the player's progress in the game. His earliest advice is intended for players who have not yet made 1,000 moves. However, this advice re-appears during moves 10,000 - 10,999 and so on, repeating every 10,000 moves.
+
+### Analysis
+The move counter has a capacity of eight digits. It is stored big-endian, in Binary-Coded-Decimal (BCD), so every 4 bits represent a base-10 digit. For example, if the move count were to reach 12345678 it would be stored in hexadecimal as follows:
+```
+@ $001C = $12
+@ $001D = $34
+@ $001E = $56
+@ $001F = $78
+```
+
+The "HELP" code only checks the "thousands" place digit for 0 to decide if the first message should print.
+
+```
+src/patchedgame/britannia/HELP.s
+
+$8809: A5 1E               LDA move_counter + 2
+$880B: 29 F0               AND #$F0
+$880D: D0 03               BNE check_companions
+$880F: 4C 6C 88            JMP help_early
+```
+
+### Fix
+All digits above the "thousands" place should also be checked for 0. The message will still repeat should the entire counter happen to overflow back to 0, but this should be exceedingly rare. Most games will typically take only 30,000 - 100,000 moves, far less than the 100,000,000 moves required to overflow.
+
+```
+$8809: A5 1C               LDA move_counter        ; BUFFIX Only give early help while
+$880B: 05 1D               ORA move_counter+1      ; BUGFIX move counter < 1,000 - not just
+$880D: D0 09               BNE check_companions    ; BUGFIX simply when thousands digit is 0
+$880F: A5 1E               LDA move_counter + 2
+$8811: 29 F0               AND #$F0
+$8813: D0 03               BNE check_companions
+$8815: 4C 72 88            JMP help_early
+```
+
+***
+## Thevel behaves as a regular "Joe", his valuable hints are inaccessible.
+
+### Symptom
+There is data for a character named "Thevel" that does not appear in the game.
+
+### Analysis
+The disk location of Thevel's data—track 6 sector 6—indicates he belongs in the towne of Britain.
+* Each data record for an NPC takes up one sector
+* The track number is the same as location number
+* The sector numbers are itemized in the MAPx file
+
+There can be up to 32 NPCs in a towne. The last 32 bytes of each MAPx file indicate which conversation data to use for each one; some are re-used across multiple generic characters, such as guards. Britain is location 6. Map file "F" (6th letter) has every conversation sector accounted for except for #6.
+
+There are three characters in the towne of Britain mapped as "Joe", #7. One of them is stationary. This seems the most likely candidate for which one should have been Thevel. Most generic-response characters are mobile, while most of the unique characters are stationary.
+
+### Fix
+A one-byte patch can be applied to the data file.
+```
+patches/towne/MAPF.prg.patch
+offset(04f0) match(07) replace(06)
+```
+(See note up top about [patching binary data](#patching-binary-data))
+
+***
+## Shrines never give the 2- and 3-cycle hints.
+
+### Symptom
+No matter how many cycles you meditate at any given shrine, you always get the same advice from that shrine. This is a shame, because there are valuable gameplay hints in the other advice messages.
+
+### Analysis
+Text is present in the game to provide different advice based on whether you meditate 1, 2, or 3 cycles. The code clearly attempts to find the right message but makes calculation mistakes.
+
+All messages are stored in a single table, with starting index 1, so the formula for finding the message index should be `Shrine * 3 + (Cycles - 1) + 1`.
+
+The first part (`Shrine * 3`) is done through a 0-based table lookup, rather than arithmetic:
+
+```
+shrine_msg_idx:
+	.byte $00,$03,$06,$09,$0c,$0f,$12,$15,$18
+```
+
+The second part is also done through a table lookup, this one with starting index 1. This seems inefficient given the triviality of the remaining arithmetic, but the contents of the table seem to indicate an earlier draft in which the virtue points awarded (`Cycles * 3`) were used as the lookup index:
+
+```
+shrine_msg_per_cycle + 1:
+	.byte 0, 0, 0, 1, 1, 1, 2, 2, 2
+```
+
+Since the final retail code uses the unmodified `Cycles` value (1-3) as the lookup index, it always gets a message offset of "+0" for the message index.
+
+Full disassembly:
+```
+$89F1: 20 21 08    @vision JSR j_primm
+$89F4: 8D D4 C8 D9 [...]   .BYTE "THY THOUGHTS ARE PURE,"
+                           .BYTE "THOU ART GRANTED A VISION!"
+$8A28: A0 06               LDY #virtue_spirituality
+$8A2A: AD 02 8C            LDA num_cycles
+$8A2D: 0A                  ASL 
+$8A2E: 6D 02 8C            ADC num_cycles   ; A = Cycles * 3
+$8A31: 20 04 8B            JSR inc_virtue   ; award A points to virtue Y
+[...]
+$8A3C: AC 01 8C            LDY shrine_num
+$8A3F: B9 05 8C            LDA shrine_msg_idx,Y   ; table size 8 of starting message per shrine
+$8A42: 18                  CLC 
+$8A43: AC 02 8C            LDY num_cycles
+$8A46: 79 0D 8C            ADC shrine_msg_per_cycle,Y  ; table size of 9, for Cycles * 3 ... oops
+$8A49: 18                  CLC 
+$8A4A: 69 01               ADC #$01
+$8A4C: 20 D7 8C            JSR print_hint   ; table of 24 messages in a row, 3 per shrine
+```
+
+### Fix
+One way that saves 24 bytes is to eliminate the two tables entirely and use pure arithmetic to calculate the message number:
+
+```
+$8A3C: AC 01 8C            LDA shrine_num
+$8A3F: 0A                  ASL 
+$8A40: B9 01 8C            ADC shrine_num
+$8A43: B9 02 8C            ADC num_cycles
+$8A46: 20 D7 8C            JSR print_hint   ; table of 24 messages in a row, 3 per shrine
+```
+
+Another way, which does not change the byte count, is to patch the second table so the math comes out correct in the end. Since only the first 3 values are ever checked, the rest may remain unchanged.
+
+```
+shrine_msg_per_cycle + 1:
+	.byte 0, 1, 2,  1, 1, 1, 2, 2, 2
+```
+
+***
+## Gate guards at Serpent's Hold behave as if they were Baron Sentri.
+
+### Symptom
+The two guards on either side of the entrance give the same conversational responses that Baron Sentri does.
+
+### Analysis
+Their 'npc_dialogue' values in the MAPD file are $01, same as Baron Sentri. There are no NPCs assigned to $02, which upon sector inspection, is appropriate for a gate guard.
+
+### Fix
+A two-byte patch can be applied to the data file.
+```
+patches/towne/MAPD.prg.patch
+offset(04fe) match(01 01) replace(02 02)
+```
+(See note up top about [patching binary data](#patching-binary-data))
+
+***
+## Cannot talk to the healer in Serpent's Hold castle.
+
+### Symptom
+Trying to talk to the healer in Serpent's Hold castle always results in "Funny, no response."
+
+### Analysis
+The "SHPS" file holds the Y-axis coordinate of every shopkeeper in every towne-like location. The healer in Serpent's Hold is at row 18 of the map, but the value in the table is mis-recorded as hexadecimal $0C. This was likely a human clerical error, confusing hex $12 with decimal 12.
+
+### Fix
+A one-byte patch can be applied to the data file.
+```
+patches/towne/SHPS.prg.patch
+offset(1f) match(0c) replace(12)
+```
+(See note up top about [patching binary data](#patching-binary-data))
+
+
+***
+## Enemy strength for non-monsters was calculated wrong.
+
+### Symptom
+When fighting against non-monsters, such as townsfolk or guards, their strength data is wrong. For some foe types it's not off by much, but in others the difference is dramatic:
+* Toughness of paladins and shepherds are swapped
+* Children and jesters are as tough as cyclops
+* Beggars are as tough as liches
+
+### Analysis
+For non-monster foes, calculation of the index into the strength data table is missing a divide-by-two.
+```
+Wrong:  (TYPE & $1F)     + $24
+Right:  (TYPE & $1F) / 2 + $24
+```
+Detailed code analysis is below, but first let's see a comparison of the correct index and intended strength values with the wrong index and resulting values. (Note that everything below "shepherd" overruns the bounds of the data table, pulling values from whatever memory comes after it.)
+
+```
+GOOD     BAD
+(24) 70  (24) 70 MAGE
+(25) 30  (26) 60 BARD
+(26) 60  (28) 60 FIGHTER
+(27) 40  (2A) 90 DRUID
+(28) 60  (2C) 80 TINKER
+(29) 80  (2E) 30 PALADIN
+(2A) 90  (30) 20 RANGER
+(2B) 30  (32) 80 SHEPHERD
+(2C) 80  (34) C8 GUARD
+(2D) 30  (36) 8A MERCHANT
+(2E) 30  (38) 86 BARD
+(2F) 30  (3A) 8C JESTER
+(30) 20  (3C) C4 BEGGAR
+(31) 20  (3E) 90 CHILD
+(32) 80  (40) A0 BULL
+(33) FF  (42) A8 LORD BRITISH
+```
+
+The code routine that calculates table index from any foe type is shown here; the accumulator is used for both input and output. For visual reference of expected input values, have a look at "files/slideshow/screenshot/tiles.png". Foe type is an index into that sprite sheet. It must be divided by the number of animation sprites for that foe to be converted into a strength table index; for example, a "NIXIE" has only 2 animation variants, while an "ORC" has 4.
+
+All non-monster types also have 2 animation frames, but the required division by 2 is absent in that code branch.
+```
+src/patchedgame/program/ULT4.s
+
+foe_index_from_tile:
+$7E86: 10 0C               BPL @not_monster  ; TILE < $80
+$7E88: 29 7F               AND #$7F
+$7E8A: 4A                  LSR A
+$7E8B: C9 08               CMP #$08   ; TILE & $7F / 2  (NIXIE, first row of monsters)
+$7E8D: 90 04               BCC @done
+$7E8F: 4A                  LSR A      ; TILE & $7F / 4 + 4  (ORC, rest of monsters)
+$7E90: 18                  CLC 
+$7E91: 69 04               ADC #$04
+@done:
+$7E93: 60                  RTS 
+@not_monster:
+$7E94: 29 1F               AND #$1F   ; TILE & $1F
+$7E96: 18                  CLC 
+$7E97: 69 24               ADC #$24   ; (TILE & $1F) + $24
+$7E99: 60                  RTS 
+```
+
+### Fix
+Fortunately a little clever math can fix this logic with a small, in-place, 2-byte patch to addresses $7E95-$7E96.
+
+We need to insert an LSR instruction to divide by 2. If we can guarantee that the lowest bit is 0, LSR will take care of setting up the CLC condition and we can eliminate that instruction. Luckily the prior instruction is an AND, so with a small adjustment to its operand we can indeed make that guarantee.
+```
+@not_monster:
+$7E94: 29 1F               AND #$1E   ; clear low bit to 0
+$7E96: 18                  LSR A      ; divide by 2 and also shift that 0 into the Carry flag
+$7E97: 69 24               ADC #$24   ; (TILE & $1F) / 2 + $24
+$7E99: 60                  RTS 
+```
+
+
+***
+## NPC questions worded as humility tests were not flagged to affect virtue
+
+### Symptom
+While talking with an NPC, if you answer certain questions with too much pride you will be penalized in the virtue of humility. Yet there are other questions that seem deliberately worded as humility tests for which no penalty is applied.
+
+### Analysis
+The data files for character dialogue show that each character has at most one question they may ask you. The data format also stores a flag to indicate whether that question should be treated as a humility test. (Spoiler alert: all such questions are worded such that answering "yes" is always the prideful response. This simplifies the code design. So when in doubt, answer "no"!)
+
+Four of the questions that are _not_ flagged as virtue tests are worded in a way that is strongly consistent with other questions that _are_. Given the presence of other types of data mistakes in the original dialogue data that were repaired in the C64 Remastered edition v2.2.1, it feels rational to "fix" these four as well.
+
+As evidence, here are comparisons of those four with similar ones:
+* NOT flagged as humility tests
+  * **Browning**: "Hast thou never lied?" (yes) "That seems unlikely!"
+  * **Aristotle**: "Art thou honorable at all times?" (yes) "That is impressive."
+  * **Santayana**: "Dost thou always tread the right path?" (yes) "Doubtful!"
+  * **Slysam**: "Art thou a thief?" (yes) "Oh, I'd better watch out!"
+* ARE flagged as humility tests
+  * **Sir Hrothgar**: "Art thou the most valiant of souls?" (yes) "This is not likely!"
+  * **Flamis**: "Hast thou always been just?" (yes) "Unlikely."
+  * **Estro**: "Hast thou never committed *any* crime!?" (yes) "I believe thou art boasting a lie!"
+  * **Diane**: "Art thou the most loving person?" (yes) "Doubtful!"
+  * **Slim**: "Art thou always humble?" (yes) "Doubtful."
+  * **Silver John**: "Art thou a pirate?" (yes) "Good matey!"
+
+I debated whether Slysam was actually a mistake or intentional. Comparing to Silver John though (a character in the same towne), it seems written in the same spirit of bragging that your player is as tough as he is.
+
+### Fix
+The binary offsets of the retail edition will mismatch the offsets of this Remaster because we have altered the data format to eliminate unused data and make room for grammatical fixes. The fix is therefore best applied to the reconstructed JSON-format data file rather than the binary data files.
+
+In each of the four cases above, change the following value from 'false' to 'true'.
+```
+src/talk/talk.json
+        "humility_question": true, 
+```
+
+
+***
+## Wrong virtue rewarded for donating gold
+
+### Symptom
+Meditating for 1 cycle at the shrine of SACRIFICE advises the player to "give thy last gold piece unto the needy". Doing so awards points to HONOR.
+
+### Analysis
+Virtues are assigned a consistent sequential numbering throughout the game, and Honor is adjacent to Sacrifice. This seems to be a simple clerical error, possibly confusing 0-based indexing (SACRIFICE = `virtue_array[4]`) with 1-based indexing (SACRIFICE = 5th virtue).
+
+### Fix
+A one-byte data patch is sufficient.
+```
+src/patchedgame/towne/talk.s
+
+give_gold_add_virtue:
+$8CCA: AD 14 ED            LDA gold + 1
+$8CCD: 0D 13 ED            ORA gold
+$8CD0: D0 07               BNE @has_gold_left
+$8CD2: A9 03               LDA #$03
+$8CD4: A0 05               LDY #$05   ; <-- change to #$04
+$8CD6: 20 D2 8D            JSR add_virtue
+@has_gold_left:
+```
+
+***
+## Balloon can land on illegal terrain by quitting game and rebooting.
+
+### Symptom
+While playing, if you attempt to land the balloon on anything except a grass tile, you will get the response "NOT HERE" and the balloon will continue flying.
+
+If instead, you choose the "Quit and Save" command, the game will be saved at your position and the balloon will continue flying ... but when you next load the game, you will find yourself at that position in a _landed_ balloon.
+
+This can be exploited to cheat the game. For example, you could bypass the armada of ships and poisonous, swampy valleys protecting the abyss and land right next to the abyss entrance.
+
+### Analysis
+Even though the balloon flying state is stored in the saved game file "PRTY", it is reset upon startup of a new session after loading.
+
+There are in fact two variables that keep track of the balloon state. They are consulted for distinct purposes, even though they are kept in sync by all game logic. One is checked by the line-of-sight calculations while rendering the world map. The other is checked by command validation routines and the wind drifting routine.
+
+```
+src/patchedgame/program/ULT4.s
+
+load_saved_game:
+$4033: 20 1B 08     JSR j_primm_cout
+$4036: 84 C2 CC CF [...]   .BYTE "BLOAD PRTY,A$0"
+$4047: A5 0F               LDA party_size
+$4049: D0 18               BNE load_saved_map
+[...]
+load_saved_map:
+$4063: 20 1B 08     JSR j_primm_cout
+$4066: 84 C2 CC CF [...]   .BYTE "BLOAD LIST,A$EE00"
+$4079: 84 C2 CC CF [...]   .BYTE "BLOAD ROST,A$EC00"
+game_start:
+$408D: A9 00               LDA #$00
+$408F: 85 0D               STA terrain_occlusion
+$4091: 85 F4               STA balloon_movement
+$4093: 85 0A               STA current_location
+```
+
+### Fix
+We are lucky the balloon state is part of the saved game file, even though the retail edition essentially ignores it. This makes writing a patch to honor it fairly straightforward. Only six bytes need to be changed in-place.
+
+```
+game_start:
+$408D: A5 0D               LDA terrain_occlusion
+$408F: 85 F4               STA balloon_movement
+$4091: A9 00               LDA #$00
+$4093: 85 0A               STA current_location
+```
+
+***
+## Player can be attacked by bridge trolls while drifting across in the balloon.
+
+### Symptom
+If the turn timeout happens to occur just as the player drifts across a tile where bridge trolls could be found, the player might be attacked even though they are aloft in the balloon.
+
+The same thing can happen if the player deliberately issues a "Pass" command while passing over such a tile. (Hold down the space bar while drifting towards a bridge to have the greatest chance of observing this.)
+
+### Analysis
+No other wandering monster attacks are possible while the balloon is drifting. They do not take their turns at all. Being attack by bridge trolls therefore seems like a mistake.
+
+### Fix
+Simply move the existing balloon check earlier in the `tile_effect` routine.
+
+```
+src/patchedgame/program/ULT4.s
+
+tile_effect:
+	lda balloon_movement ; <---
+	bpl :+               ; <---
+	rts                  ; <---
+:	lda game_mode
+[...]
+@no_trolls:
+	;THREE LINES MOVED FROM HERE TO ABOVE
+	lda game_mode
+```
+
+***
+## Completion of skull quest grants awards to wrong area of memory.
+
+The number of issues with the skull make me wonder how late it was introduced into the game. It doesn't seem to have been tested quite thoroughly.
+
+### Symptom
+Completing the skull quest produces a congratulatory message, but no other tangible reward.
+
+### Analysis
+The intent was apparently to award 10 points to each virtue. Unfortunately the wrong area of memory is incremented; fortunately that area appears otherwise unused, so no other ill effects are observed.
+
+This is clearly a clerical error. Register Y is mistakenly assigned a literal value instead of loading from zero page.
+```
+src/patchedgame/britannia/USE.s
+
+$8AD6: A9 07               LDA #$07
+$8AD8: 85 EA               STA $EA
+@next_virtue:
+$8ADA: A0 EA               LDY #$EA     ;BUG: should not have '#' here!
+$8ADC: A9 10               LDA #$10
+$8ADE: 20 04 8C            JSR inc_virtue
+$8AE1: C6 EA               DEC $EA
+$8AE3: 10 F5               BPL @next_virtue
+```
+
+### Fix
+A one-byte patch can be applied, changing the instruction opcode from $A0 to $A4.
+```
+$8ADA: A0 EA               LDY #$EA     ;MISTAKE
+$8ADA: A4 EA               LDY $EA      ;FIX
+```
+
+***
+## Using skull in dungeon only immobilizes wandering monsters, doesn't kill them.
+
+### Symptom
+The game allows the player to use the skull in a dungeon. However, unlike on the surface, where every nearby foe is eliminated instantly, any foes present in the dungeon will simply stop moving. If the player chooses to walk onto the same space they occupy, they will still attack.
+
+### Analysis
+This bit of the code routine for USE on the Underworld disk appears to have been copy-pasted verbatim from the USE routine on the Britannia disk:
+```
+$8AF1: A2 1F               LDX #object_max
+$8AF3: A9 00               LDA #$00
+$8AF5: 9D 60 EE    @clear  STA object_tile_type,X
+$8AF8: 9D 00 EE            STA object_tile_sprite,X
+$8AFB: CA                  DEX 
+$8AFC: 10 F7               BPL @clear
+```
+
+Clearing 'type' and 'sprite' is sufficient to remove an object from the world map. But in the dungeon, objects are also recorded in the lower 4 bits of the dungeon map tile they occupy.
+
+### Fix
+Additional code must be written to look up the dungeon tile based on the object's X,Y coordinate. Then the lower bits must be cleared.
+
+It also seems reasonable to only clear the current level, not the entire dungeon.
+
+The following code only clears foes; it could be enhanced to also clear chests the same way that skull use does on the world map. That didn't occur to me until I was writing this explanation. :-)
+
+```
+$8B0F: A2 1F               LDX #object_max
+;----- BUGFIX begin 
+@clear:
+$8B11: BD C0 EE            LDA object_dng_level,x
+$8B14: C5 0C               CMP dungeon_level
+$8B16: D0 19               BNE @next_object    ; skip objs on other levels
+$8B18: BD 20 EE            LDA object_xpos,x
+$8B1B: 85 06               STA dest_x
+$8B1D: BD 40 EE            LDA object_ypos,x
+$8B20: 85 07               STA dest_y
+; j_gettile_dungeon  INPUT: dest_x, dest_y, dungeon_level  OUTPUT: A, ptr1
+$8B22: 20 96 08            JSR j_gettile_dungeon
+$8B25: 29 F0               AND #dng_tile_type_mask    ; clear lower 4 bits
+$8B27: 91 FE               STA (ptr1),y
+;----- BUGFIX end
+$8B29: A9 00               LDA #$00
+$8B2B: 9D 60 EE            STA object_tile_type,x
+$8B2E: 9D 00 EE            STA object_tile_sprite,x
+@next_object:
+$8B31: CA                  DEX 
+$8B32: 10 DD               BPL @clear
+```
+
+***
+## Skull use in battlefield should affect combatants, not clear outer world of wandering monsters.
+
+### Symptom
+Using the skull on the world map or in a towne destroys all characters and items instantly. In combat, it appears to have no effect, but the player finds upon exiting combat that the world or towne is now devoid of characters.
+
+### Analysis
+This is not a simple matter of a code flaw. There's just no code anywhere to clear the battlefield this way. I suspect the skull may have been a late addition to the game, and not every possibility was considered.
+
+Since the correct behavior seems so obvious, I developed a code routine modeled after the Tremor spell to match player expectations for the skull.
+
+### Fix
+The fix had to be applied in all three USE files. Fortunately, there is plenty of space in the overlay area of memory for the extra code.
+
+The excerpt here is shown for the Britannia disk, but all three files have the same patch.
+```
+src/patchedgame/britannia/USE.s
+
+$8A2F: 20 21 08            JSR j_primm
+$8A32: 8D D9 CF D5 [...]   .BYTE "YOU HOLD THE"
+$8A40: C5 D6 C9 CC [...]   .BYTE "EVIL SKULL OF"
+$8A4E: CD CF CE C4 [...]   .BYTE "MONDAIN THE"
+$8A5A: D7 C9 DA C1 [...]   .BYTE "WIZARD ALOFT..."
+$8A6C: 20 86 8B            JSR shake_screen
+$8A6F: 20 78 08            JSR j_invertview
+$8A72: 20 86 8B            JSR shake_screen
+$8A75: 20 78 08            JSR j_invertview
+$8A78: 20 86 8B            JSR shake_screen
+$8A7B: A5 0B               LDA game_mode   ; ENHANCED
+$8A7D: 30 ..               BMI @combat     ; ENHANCED
+$8A7F: A2 07               LDX #object_mobs_max
+$8A81: A9 00               LDA #$00
+$8A83: 9D 60 EE    @clear  STA object_tile_type,X
+$8A85: 9D 00 EE            STA object_tile_sprite,X
+$8A88: CA                  DEX 
+$8A89: 10 F7               BPL @clear
+$8A8B: 20 4B 08            JSR j_update_view
+@penalty:
+[...] ;deduct virtue points
+
+; ENHANCED: skull in combat kills combatants, not out-of-combat mobs
+@combat:
+	ldx #foes_max
+@next:
+	lda combat_foe_tile_type,x
+	beq @skip
+	cmp #tile_lord_british
+	beq @skip
+@kill_foe:
+	stx zp_index
+	lda combat_foe_cur_x,x
+	sta target_x
+	lda combat_foe_cur_y,x
+	sta target_y
+	lda #tile_attack_red
+	sta attack_sprite
+	jsr j_update_view_combat
+	lda #sound_damage
+	jsr j_playsfx
+	ldx zp_index
+	lda #$00
+	sta attack_sprite
+	sta combat_foe_hp,x
+	sta combat_foe_tile_type,x
+@skip:
+	dex
+	bpl @next
+	bmi @penalty
+```
+
+***
+## Skull cannot be used in *any* dungeon rooms; fixed to behave normally except in abyss, where it is disallowed entirely.
+
+### Symptom
+Using the skull in dungeon combat, including rooms, prints the response "No effect." This doesn't match behavior on the surface.
+
+### Analysis
+Since the skull can be used in dungeon corridors, it doesn't quite make sense to disable it in combat. My guess is this was done to retain the intended experience and difficulty of progressing through the abyss. Several other game features are disabled in the abyss, such as the Z-down and Y-up spells. It makes sense from both design and world lore perspectives that the skull would not function here. The retail implementation feels a bit ham-fisted though.
+
+```
+src/patchedgame/underworld/USE.s
+
+use_skull:
+$8AAF: AD 17 ED            LDA skull
+$8AB2: C9 01               CMP #$01
+$8AB4: F0 03               BEQ @have_skull
+$8AB6: 4C 39 88            JMP print_none_owned
+
+@have_skull:
+$8AB9: A5 0B               LDA game_mode          ;RETAIL
+$8ABB: 30 EF               BMI j_print_no_effect  ;RETAIL
+$8ABD: 20 21 08            JSR j_primm
+$8AC0: 8D C8 CF CC [...]   .BYTE "HOLDING THE EVIL"
+$8AD2: D3 CB D5 CC [...]   .BYTE "SKULL ALOFT..."
+```
+(Note also the printed text here is inconsistent with the other USE modules. The Remastered edition modifies it to match.)
+
+We can exempt the skull from functioning in the abyss -- including the corridors -- while still allowing it to behave in ordinary combat the same as it does elsewhere. There is a check in the "use" routine for the underworld that can be modified from checking whether the player is in combat into checking whether the player is in the abyss. In combination with the code I wrote to handle the skull in combat, this allows the skull to behave as the player might expect in a dungeon room, instantly destroying all foes.
+
+### Fix
+Replace 4 bytes with 6 others to change "branch if high-bit of game_mode is set" (which indicates combat and rooms) into "branch if current_location is loc_dng_abyss".
+```
+@have_skull:
+$8AB9: A5 0A               LDA current_location   ;REVISED
+$8ABB: C9 18               CMP #loc_dng_abyss     ;REVISED
+$8ABD: F0 ..               BEQ j_print_no_effect  ;REVISED
+$8ABF: 20 21 08            JSR j_primm
+[...]
+```
+
+***
+## Packed image corrupted if header happens to end on page boundary (did not occur with retail alignment).
+
+### Symptom
+One of the intermediate unreleased builds of the Remastered edition had corrupted images displayed in certain Shrines, upon ascendance to partial avatar.
+
+### Analysis
+As a result of other bug fixes and enhancements, the Shrine image data became shifted in memory and the start of packed data after the header bytes happened to align exactly on a page boundary. This revealed an imperfection in the Super Unpacker routine by Stephen Meuse, who is credited in a byte array in the code (and apparently nowhere else).
+
+To be completely general, every increment to a 16-bit pointer's low byte should check for overflow (carry) and conditionally increment the high byte as well. This was not being done after reading the Pattern Code from the packed image header.
+
+Both SHRN and END are affected. NEWGAME has the same routine, but is not affected because data is always loaded to a known address on a page boundary, so the conditional increments are unnecessary.
+
+### Fix
+The robust fix is to add the missing instructions for a standard 16-bit increment.
+
+```
+src/patchedgame/britannia/SHRN.s
+
+$948B: A1 FC               LDA (ptr2,X)
+$948D: 85 B4               STA spk_repeat_code
+$948F: E6 FC               INC ptr2
+$9491: D0 02               BNE :+
+$9493: E6 FD               INC ptr2 + 1
+$9495: A1 FC       :       LDA (ptr2,X)
+$9497: 85 B5               STA spk_pattern_code
+$9499: E6 FC               INC ptr2
+$949B: D0 02               BNE :+         ;IMPROVEMENT
+$949D: E6 FD               INC ptr2 + 1   ;IMPROVEMENT
+$949F: A0 16       :       LDY #max_spk_col
+```
+
+
+***
+## Mockingboard activation menu disables second card if first one is invalid.
+
+### Symptom
+No visible symptoms without a debugger. Flawed logic is dormant and cannot be reached.
+
+### Analysis
+The code has provisional logic to use only card 2 if the slot for card 1 is set to 0 (disabled or none present). This logic has a flaw—probably unnoticed during testing because it cannot be reached—which I feel compelled to remedy nonetheless. If card 2 is of type 3, the slot address for both PSGs (Programmable Sound Generator chip) get set to 0 and become effectively disabled.
+
+```
+src/patchedgame/program/MBSI.s
+
+"MB" = Mockingboard
+
+GIVEN:
+mb_1_slot = 0
+mb_1_type = (irrelevant)
+mb_2_slot = 1-7
+mb_2_type = 3
+
+@count_mbs:
+$80B8: A4 80               LDY mb_1_slot
+$80BA: D0 12               BNE check_mb_types  ;branch only if Y is not 0
+$80BC: A5 82               LDA mb_2_slot
+$80BE: D0 04               BNE @only_use_mb_2
+[...]
+@only_use_mb_2:
+$80C4: 85 80               STA mb_1_slot   ;copy MB 2 values into MB 1 veriables
+$80C6: A5 83               LDA mb_2_type
+$80C8: 85 81               STA mb_1_type
+$80CA: A9 00               LDA #$00
+$80CC: 85 82               STA mb_2_slot   ;disable MB 2
+check_mb_types:
+$80CE: A5 81               LDA mb_1_type
+$80D0: C9 03               CMP #$03
+$80D2: B0 16               BCS @both_psg_same_slot
+[...]
+@both_psg_same_slot:
+$80EA: 84 80               STY mb_1_slot   ;Y is still 0 from first line above!
+$80EC: 84 82               STY mb_2_slot
+```
+
+In practice the entire `only_use_mb_2` block is dormant and unreachable because the input validation routines guarantee that card 1 will have a valid slot number 1-7 before ever getting here.
+
+```
+src/patchedgame/program/BOOT.s
+
+$69BF: 20 F4 6A    @get_input JSR input_char
+$69C2: C9 9B               CMP #char_ESC
+$69C4: D0 03               BNE :+
+$69C6: 4C 66 67            JMP menu_main
+$69C9: C9 B1       :       CMP #'1'
+$69CB: 90 F2               BCC @get_input
+$69CD: C9 B8               CMP #'7'
+$69CF: B0 EE               BCS @get_input
+[...]                      ... accept and proceed
+```
+
+### Fix
+The fix is trivial to add. Simply populate the Y register with the correct slot number for card 2.
+
+```
+@only_use_mb_2:
+$80C3  A8                  TAY             ;BUGFIX in case type = 3
+$80C4: 85 80               STA mb_1_slot   ;copy MB 2 values into MB 1 veriables
+$80C6: A5 83               LDA mb_2_type
+$80C8: 85 81               STA mb_1_type
+[...]
+@both_psg_same_slot:
+$80EA: 84 80               STY mb_1_slot   ;Y now has the correct slot number
+$80EC: 84 82               STY mb_2_slot
+```
+
+***
+## New music doesn't fully initialize every channel.
+
+### Symptom
+No audible symptoms without a debugger. Each tune typically resets the channels at the start of its data, so the in-code initialization before starting a tune isn't critical.
+
+### Analysis
+While studying the code for symbolication, I happened upon this loop:
+
+```
+$0420: AE F1 04            LDX mb_num_channels
+$0423: CA                  DEX 
+$0424: A9 00               LDA #$00
+@next_channel:
+$0426: 9D 00 07            STA chan_env_stage,X
+$0429: 9D 6C 07            STA chan_level,X
+$042C: 9D 6D 07            STA chan_level + 1,X
+$042F: CA                  DEX 
+$0430: 10 F4               BPL @next_channel
+```
+
+The presence of both `chan_level` and `chan_level + 1` clearly indicate that this per-channel memory is two bytes wide. Inspection of other code shows that `chan_env_stage` also has a 2-byte stride per channel, interleaved with `chan_active`.
+
+While I was able to observe stale data being left in the upper half of this range, I was not able to provoke any audible misbehavior from those artifacts. They are quickly overwritten by commands from the new tune data.
+
+### Fix
+While benign for the existing Ultima IV music data, we might as well fix this flaw with a few extra instructions. There is enough room in this part of memory to squeeze in a few more bytes.
+
+```
+$0420: AD F1 04            LDA mb_num_channels  ;<-- was LDX
+$0423: 0E                  ASL   ; doubling is easier in A than X
+$0424: AA                  TAX
+$0425: CA                  DEX 
+$0426: CA                  DEX 
+$0427: A9 00               LDA #$00
+@next_channel:
+$0429: 9D 00 07            STA chan_env_stage,X
+$042C: 9D 6C 07            STA chan_level,X
+$042F: 9D 6D 07            STA chan_level + 1,X
+$0432: CA                  DEX 
+$0433: CA                  DEX   ; extra decrement for 2-byte stride
+$0434: 10 F4               BPL @next_channel
+```
+
+
+***
+## Demo music silently overruns table until Mockingboard is activated.
+
+### Symptom
+No visible symptoms without a debugger. The effect happens to be benign by chance; the actual data encountered beyond the table bounds do not manifest any problems.
+
+### Analysis
+While studying the code for symbolication, I happened upon this loop:
+
+```
+music_bank_letter:
+$6A8A:                     .BYTE "OTDCB", 0
+[...]
+$6AB3: A2 00               LDX #$00
+$6AB5: AD 89 6A            LDA music_bank
+$6AB8: DD 8A 6A    @next   CMP music_bank_letter,X
+$6ABB: F0 03               BEQ @get_tune_number
+$6ABD: E8                  INX 
+$6ABE: D0 F8               BNE @next    ;bug
+@get_tune_number:
+[...]
+```
+
+The intention was probably to stop looping once the '0' marker was reached at the end of the table. However, the BNE (Branch if Not Equal) instruction is checking the X register itself, rather than the contents at `music_bank_letter,X` and so it loops 256 times until INX has overflowed back to 0.
+
+Strange also that the "found" condition ends up in the same place as "not found". Both situations proceed from `@get_tune_number` which is written to assume a valid X value. Perhaps the intent was to have X default to 0 if no match could be found. What actually happens is that the initial value for `music_bank`, $FF, is coincidentally matched by some data beyond the table bounds, so X ends up as $1A. What happens beyond that is all nonsense calculated from bad data.
+
+Yet, the end result is benign. The ultimate purpose of the `update_music` routine is to observe when the `tune_playing` value changes to become equal to `tune_queue_next`, and to calculate a new value for `tune_queue_next`. Only the music driver pays attention to those values, and when it is running, the `music_bank` value will be within range of the table and the loop will not misbehave. Whenever the loop acts on bad data it is because the music driver has not been started; hence, any bad `tune` values are completely ignored and have no effect at all.
+
+### Fix
+No fix is required. However, to placate my sense of decency, I've adjusted the logic anyway. This modification uses the same number of bytes as the original.
+
+```
+$6AAF: A2 FF               LDX #$FF
+$6AB1: E8          @next   INX 
+$6AB2: BD 8A 6A            LDA music_bank_letter,X
+$6AB5: F0 1B               BEQ @advance_demo_tune  ;BUGFIX: break loop at end of table
+$6AB7: CD 85 6A            CMP music_bank
+$6ABA: D0 F5               BNE @next
+@get_tune_number:
+```
+
+***
+# COSMETIC MISTAKES
+
+***
+## Combat animations are erratic for certain types of foe.
+
+### Symptom
+Attacking an interactable object of a type that lacks animation frames will cause its sprite in combat to flicker between the expected tile and an inappropriate one.
+
+Affected objects include:
+* Injured/sleeping person
+* Water in Castle Britannia
+* Lords and Ladies in castles
+* Ankh in Cove
+* Campfire in Yew
+* Right-facing horse in Paws, or your own dismounted steed
+* Chests dropped by killed townespeople
+
+### Analysis
+Chests should not really be attackable. On the world map, object slots $00-$07 are reserved for attackable foes, and slots $08-$1F are reserved for chests and transports; thus dropped chests already cannot be attacked on the world map. On a towne map, however, all object slots are shared between the towne's NPC population and any dropped items such as chests or transports. Pre-placed chests are not attackable, as they are present in the map data rather than the object table, but dropped chests are vulnerable to attack.
+
+The simplest place to exempt them from attack is in the same place Whirlpools and Twisters are exempted:
+
+```
+src/patchedgame/program/ULT4.s
+
+cmd_attack:
+[...]
+$4713: BD 60 EE            LDA object_tile_type,X
+$4716: C9 8C               CMP #tile_whirlpool
+$4718: F0 F4               BEQ @nothing_there
+$471A: C9 8E               CMP #tile_twister
+$471C: F0 F0               BEQ @nothing_there
+```
+
+The rest of the known flickering object types may legitimately be attacked; we just have to fix their animation logic. The `idle_combat` routine correctly assigns 4 frames of animation for anything type $90 or above; everything else is assumed to have 2 frames, which is actually only true for type ranges $20-$2F, $50-$5F, and $80-$8F.
+
+For 2 of the 6 flickering types, we can find proper foe types that look similar enough to substitute:
+* Lords and Ladies $1F => class Paladin $2A
+* Injured/sleeping person $38 => beggar $58
+
+For 2 more of the 6 flickering types, their lower neighbor is similar enough to approximate animation in a more pleasing way than their upper neighbor. For these we can simply swap in the lower neighbor to match the existing logic of the animation routine, which randomly takes the tile as given or adds one to it:
+* Water $02 => Water $01
+* Horse $15 => Horse $14
+
+```
+src/patchedgame/program/SUBS.s
+
+$0B81: 20 4A 15            JSR rand
+$0B84: 29 01               AND #$01  ;randomly add 0 or 1
+$0B86: 18                  CLC 
+$0B87: 7D 50 EF            ADC combat_foe_tile_type,X
+$0B8A: 9D 60 EF            STA combat_foe_drawn_tile,X
+```
+
+For the remaining 2 flickering types, there is no suitable visual substitute in the entire sprite sheet. They must remain static and not animate in combat. For these we can add exemptions in the animation routine, the same way it already exempts sleeping objects (such as from a sleep spell).
+
+```
+src/patchedgame/program/SUBS.s
+
+$0B70: BD 50 EF            LDA combat_foe_tile,X
+$0B73: F0 47               BEQ @next
+$0B75: BD 70 EF            LDA combat_foe_slept,X
+$0B78: D0 3C               BNE @dontanim
+$0B7A: BD 50 EF            LDA combat_foe_tile,X
+$0B7D: C9 90               CMP #$90
+[...]                      BCS ...
+```
+
+The last remaining problem is how these objects are described in combat. For the 2 that we substituted legitimate foe types, they will appear and behave exactly as those substitutes. The rest are misleadingly described as "phantoms", the catch-all label for any object type the game cannot find in its foe table. To properly fix this we will need to add entries in the string table and patch the display code to find them.
+
+We do not need to patch the foe strength table. The existing logic will use a bitmask to pick a value from some other type. There is no compelling reason to choose different values than the ones fate has already chosen:
+* Water => Mage class
+* Horse => Bard NPC
+* Ankh => Bull
+* Campfire => Paladin class
+
+
+### Fix
+Exempt Chest from attack:
+
+```
+src/patchedgame/program/ULT4.s
+
+cmd_attack:
+[...]
+	lda object_tile_type,x
+	cmp #tile_chest     ; BUGFIX
+	beq @nothing_there  ; BUGFIX
+	cmp #tile_whirlpool
+	beq @nothing_there
+```
+
+Substitute alternate animation sprites:
+
+```
+do_attack:
+	ldx zp_index1
+	lda object_tile_type,x
+; BUGFIX: bad animations if you attack towne characters of these types.
+
+	cmp #tile_human_prone
+	bne :+
+	lda #tile_beggar
+
+:	cmp #tile_water_shallow
+	bne :+
+	lda #tile_water_coast
+
+:	cmp #tile_walk
+	bne :+
+	lda #tile_class_paladin
+
+:	cmp #tile_horse_east
+	bne :+
+	lda #tile_horse_west
+
+: ;BUGFIX end
+	sta foe_type_encountered
+```
+
+Exempt Ankh and Campfire from animating:
+
+```
+$0B6B: BD 50 EF            LDA combat_foe_tile,X
+$0B6E: F0 4F               BEQ @next
+$0B70: C9 3D               CMP #tile_anhk          ; BUGFIX
+$0B72: F0 45               BEQ @dontanim           ; BUGFIX
+$0B74: C9 4B               CMP #tile_camp_fire     ; BUGFIX
+$0B76: F0 41               BEQ @dontanim           ; BUGFIX
+$0B78: BD 70 EF            LDA combat_foe_slept,X
+$0B7B: D0 3C               BNE @dontanim
+$0B7D: BD 50 EF            LDA combat_foe_tile,X
+$0B80: C9 90               CMP #$90
+[...]                      BCS ...
+```
+
+Add strings:
+
+```
+src/patchedgame/program/SUBS.s
+
+strings:
+[...]
+	msbstring "SPIRITUALITY"
+	msbstring "HUMILITY"
+	; BUGFIX: added for special NPCs so they're not "phantoms"
+	msbstring "WATER"
+	msbstring "HORSE"
+	msbstring "ANKH"
+	msbstring "CAMPFIRE"
+
+src/include/strings.i
+
+	string_water = $9f
+	string_horse = $a0
+	string_ankh = $a1
+	string_campfire = $a2
+
+src/patchedgame/program/ULT4.s
+
+print_target_name:
+[...]
+@inanimate:
+	ldx #4
+:	cmp special_type,x
+	beq :+
+	dex
+	bne :-
+:	lda special_string,x
+	jmp @print
+
+special_type:
+	.byte 0
+	.byte tile_water_coast
+	.byte tile_horse_east
+	.byte tile_anhk
+	.byte tile_camp_fire
+special_string:
+	.byte string_phantom
+	.byte string_water
+	.byte string_horse
+	.byte string_ankh
+	.byte string_camp_fire
+```
+
+***
+## Spelling, capitalization, and grammar.
+
+Some of the changes include:
+* Shrine advice: "to be avioded!" => "avoided"
+* Shrine advice: "for tis an evil thing" => "for 'tis an evil thing"
+* Shrine advice: "thy lifes blood" => "thy life's blood"
+* Shrine advice: "actions speak well thee" => "actions speak well of thee"
+* Shop: "sulfer ash" => "sulfur"
+* Shop: "a bargan" => "a bargain"
+* Shop: "the ultima in non-magic" => "the ultimate in non-magic" :-)
+* Pub rumor: "For navagation" => "navigation"
+* Pub rumor: "but, only the one who knows where it lies is [person]" => "but, the only one who knows"
+* Lord British: "The fair towne of Moonglow on Dagger Isle, is where" => "Moonglow, on Dagger Isle, is where"
+* Gypsy: "Thou has been" => "Thou hast been"
+* Gypsy: "Thou may deny" => "Thou mayst deny"
+* Descriptions: "dispell" => "dispel"
+* Descriptions: "ressurect" => "resurrect"
+* Descriptions: "tremmor" => "tremor"
+* Descriptions: "Serpants Hold" => "Serpent's Hold"
+* Descriptions: "Hylothe" => "Hythloth"
+* Descriptions: "alter" => "altar"
+* Spell cast: "WH0" => "WHO" (zero with slash on Apple font)
+* Various: "doth thou" => "dost thou"
+* Hawkwind: "atribute" => "attribute"
+* Dialogue: "on guard!" => "en garde!"
+* Dialogue: "sailer" => "sailor"
+* Dialogue: "magic missle" => "magic missile"
+
+
+***
+## Katrina prints both excuses if virtue is too low
+
+### Symptom
+In response to JOIN, if you have not accrued enough virtue points to recruit Katrina, this message is printed:
+```
+THOU ART NOT HUMBLEEXPERIENCED ENOUGH FOR ME TO JOIN THEE.
+```
+
+### Analysis
+There is a single routine for all characters that prints their rejection reasons. The sub-section for Katrina / Humility is lacking RTS, so it continues into the next section intended for Experience. No other characters or virtues have this problem.
+
+```
+src/patchedgame/towne/talk.s
+
+$8B55: 20 21 08            JSR j_primm
+$8B58: [...]               .BYTE "THOU ART NOT"
+$8B66: 20 EB 8C            JSR decline_reason
+[...]
+decline_reason:
+$8CEB: A6 D8               LDX zp_number
+$8CED: D0 0B               BNE @compassionate
+[...]                      [...]
+
+@spiritual:
+$8D4E: CA                  DEX 
+$8D4F: D0 0E               BNE @humble
+$8D51: 20 21 08            JSR j_primm
+$8D54: D3 D0 C9 [...]      .BYTE "SPIRITUAL"
+$8D5E: 60                  RTS 
+
+@humble:
+$8D5F: CA                  DEX 
+$8D60: D0 0A               BNE @experienced
+$8D62: 20 21 08            JSR j_primm
+$8D65: C8 D5 CD [...]      .BYTE "HUMBLE"
+                     ;bug: RTS missing
+
+@experienced:
+$8D6C: 20 21 08            JSR j_primm
+$8D6F: C5 D8 D0 [...]      .BYTE "EXPERIENCED"
+$8D7B: 60                  RTS 
+```
+
+### Fix
+Add the missing RTS.
+
+
+***
+## Ztats display of 3-part key is truncated if you have bell or book but not candle.
+
+### Symptom
+If you have bell or book but not candle, display of the 3-part key is truncated.
+
+```
+Should be:
+BELL BOOK
+3-PART KEY: TLC
+
+Seen instead:
+BELL BOOK
+LC
+```
+
+### Analysis
+The code that skips printing "CANDL" branches too far ahead. It seems likely that this branch targeted the next "local" label when instead it should have targeted a "named" label. (Assuming the assembler that was used for development supported that kind of labeling, the observed pattern fits this guess.) Possibly the label in question was given a name later, to be used as a direct jump target from somewhere else, but the local branch instruction was not updated.
+
+In the following reconstructed disassembly, the miscalculated branch at $6206 jumps to $6234.
+```
+src/patchedgame/program/ULT4.s
+
+display_items:
+$61D9: AD 0E ED            LDA bell_book_candle
+$61DC: F0 33               BEQ display_3_part_key
+$61DE: 20 84 62            JSR next_line
+$61E1: AD 0E ED            LDA bell_book_candle
+$61E4: 29 04               AND #item_flag_bell
+$61E6: F0 09               BEQ :+
+$61E8: 20 21 08            JSR j_primm
+$61EB: C2 C5 CC CC A0 00   .BYTE "BELL "
+$61F1: AD 0E ED    :       LDA bell_book_candle
+$61F4: 29 02               AND #item_flag_book
+$61F6: F0 09               BEQ :+
+$61F8: 20 21 08            JSR j_primm
+$61FB: C2 CF CF CB A0 00   .BYTE "BOOK "
+$6201: AD 0E ED    :       LDA bell_book_candle
+$6204: 29 01               AND #item_flag_candle
+$6206: F0 2C               BEQ :+          ;MISCALCULATED BRANCH
+$6208: 20 21 08            JSR j_primm
+$620B: C3 C1 CE C4 CC 00   .BYTE "CANDL"
+display_3_part_key:     ;<--- PROBABLY USED TO BE A NAMELESS LABEL ':'
+$6211: AD 0F ED            LDA threepartkey
+$6214: F0 36               BEQ display_horn_etc
+$6216: 20 84 62            JSR next_line
+$6219: 20 21 08            JSR j_primm
+$621C: B3 A0 D0 [...]      .BYTE "3 PART KEY:"
+$6228: AD 0F ED            LDA threepartkey
+$622B: 29 04               AND #key3_flag_truth
+$622D: F0 05               BEQ :+
+$622F: A9 D4               LDA #'T'
+$6231: 20 24 08            JSR j_console_out
+$6234: AD 0F ED    :       LDA threepartkey   ;<--- LANDS HERE
+$6237: 29 02               AND #key3_flag_love
+$6239: F0 05               BEQ :+
+$623B: A9 CC               LDA #'L'
+$623D: 20 24 08            JSR j_console_out
+$6240: AD 0F ED    :       LDA threepartkey
+$6243: 29 01               AND #key3_flag_courage
+$6245: F0 05               BEQ display_horn_etc
+$6247: A9 C3               LDA #'C'
+$6249: 20 24 08            JSR j_console_out
+display_horn_etc:
+[...]
+```
+
+### Fix
+A one-byte patch can be applied to adjust the miscalculated branch, changing 2C to 09.
+
+```
+$6201: AD 0E ED    :       LDA bell_book_candle
+$6204: 29 01               AND #item_flag_candle
+$6206: F0 09               BEQ display_3_part_key  ;FIXED
+```
+
+
+***
+## Ankh doesn't immediately update after attacking townsfolk and losing virtues.
+
+### Symptom
+Attacking someone in a towne will cause the player to lose virtue points for compassion, justice, and honor. If the player was an avatar in any of these virtues, they will lose that avatar status. However, the symbol in the status window that displays current avatar attributes does not change until some time later.
+
+### Analysis
+In other cases where avatar status is lost, the 'j_update_status' routine is called immediately. This call is missing from the part of the 'cmd_attack' routine that penalizes virtue points.
+
+### Fix
+Add the missing call after all virtues are decremented.
+
+```
+cmd_attack:
+[...]
+$474E: A0 01               LDY #virtue_compassion
+$4750: A9 05               LDA #$05
+$4752: 20 71 85            JSR dec_virtue
+
+$4755: A0 03               LDY #virtue_justice
+$4757: A9 03               LDA #$03
+$4759: 20 71 85            JSR dec_virtue
+
+$475C: A0 05               LDY #virtue_honor
+$475E: A9 03               LDA #$03
+$4760: 20 71 85            JSR dec_virtue
+
+$4763: 20 45 08            JSR j_update_status   <-- BUGFIX
+```
+
+***
+# ENHANCEMENTS
+
+The items in this section are intended to be invisible unless deliberately invoked. This allows a player to enjoy the experience of the original design without overt intrusion of anything "non-canon".
+
+The one exception is arguably my modification to the library. I hope purists will consider this in the same spirit as correcting grammar mistakes. If you object to such changes, feel free to fork this project or simply play the retail edition; it is eminently playable despite the flaws listed on this page, if one is careful to avoid them. (The stack issues can be mitigated by occasionally saving the game and rebooting.)
+
+***
+## Allow quit-&-save in dungeon.
+
+### Goal
+The retail edition only allows quitting and saving current game status while on the overworld. Since dungeon expeditions can last quite long, it would be convenient to be able to save the game there also.
+
+### Analysis
+Saving the game writes three files to disk:
+* PRTY ($0000 - $0020) holds various game variables, such as the move counter, current transport, and player location.
+* ROST ($EC00 - $EDFF) holds inventory and characteristics for the entire player roster, such as health points, gold, and spells.
+* LIST ($EE00 - $EEFF) holds the state of all objects on the map.
+
+Those memory areas contain all the values needed to preserve the game state on the overworld, of course. But they also contain everything needed while in the dungeon:
+* PRTY contains game_mode, which can be mode_world($01) or mode_dungeon($03)
+* PRTY contains all X,Y coordinates used while in the dungeon, including not just current position but the overworld position to return to upon exit.
+* PRTY contains the current dungeon level and light duration.
+* LIST contains dungeon objects while in the dungeon. The overworld objects are temporarily written to the file TLST already, so that they may be restored upon exiting the dungeon.
+
+Only three pieces of code need to be changed to permit dungeon saving, all in `src/patchedgame/program/ULT4.s`
+1. The "Quit" command handler needs to allow `mode_dungeon`
+2. Loading the game state at startup needs to detect `mode_dungeon`
+3. The dungeon startup code needs to be refactored so saved state can be preserved.
+
+### Implementation
+
+#### *Quit command*
+The handler checks explicitly for `current_location == loc_world`, so we will add a check for `game_mode == mode_dungeon` as well. The Britannia disk is already prompted before save; we will add an additional prompt after save to re-insert the dungeon disk if necessary. Conveniently, `mode_world(0) + 1 == disk_britannia(1)` and `mode_dungeon(2) + 1 == disk_dungeon(3)`, so we can use simple arithmetic for this.
+
+```
+cmd_quit:
+$58D1: 20 21 08            JSR j_primm
+$58D4: D1 F5 E9 F4 [...]   .BYTE "Quit & save..."
+$58E4: 20 4B 59            JSR @print_move_count
+
+---> : A5 0B               LDA game_mode
+---> : 85 D8               STA zp_save_reg1    ; Value for j_request_disk after save
+---> : E6 D8               INC zp_save_reg1    ; disk# = game_mode + 1
+---> : C9 03               CMP #mode_dungeon
+---> : F0 07               BEQ :+
+
+$58E7: A5 0A               LDA current_location
+$58E9: F0 03               BEQ +
+$58EB: 4C A1 41            JMP done_not_here
+
+$58EE: A9 00       +       LDA #music_off
+$58F0: 20 20 03            JSR music_ctl
+$58F3: A9 02               LDA #disk_britannia
+$58F5: 20 42 08            JSR j_request_disk
+$58F8: 20 1B 08            JSR j_primm_cout
+$58FB: 84 C2 D3 C1 [...]   .BYTE "BSAVE LIST,A$EE00,L$100"
+$5914: 84 C2 D3 C1 [...]   .BYTE "BSAVE ROST,A$EC00,L$200"
+$592D: 84 C2 D3 C1 [...]   .BYTE "BSAVE PRTY,A$0,L$20"
+
+---> : A5 D8               LDA zp_save_reg1
+---> : 20 42 08            JSR j_request_disk
+
+$5943: A9 01               LDA #music_main
+$5945: 20 20 03            JSR music_ctl
+$5948: 4C 75 63            JMP cmd_done
+```
+
+#### *Loading from saved files*
+At game startup we need to detect if the value `mode_dungeon` was stored for the variable `game_mode` in the PRTY save file. If so, make sure a few not-saved zero-page variables are initialized, then jump to the dungeon startup code instead of the overworld startup.
+
+This code must come after the balloon initialization, or strange behavior may occur upon exiting the dungeon, such as beginning to wind-drift without a balloon.
+```
+load_saved_map:
+$4063: 20 1B 08            JSR j_primm_cout
+$4066: 84 C2 CC CF [...]   .BYTE "BLOAD LIST,A$EE00"
+$4079: 84 C2 CC CF [...]   .BYTE "BLOAD ROST,A$EC00"
+game_start:
+[...]
+$408F  85 F4               STA balloon_movement
+;---> ENHANCEMENT BEGIN
+$4091: A5 0B               LDA game_mode
+$4093: C9 03               CMP #mode_dungeon
+$4095: D0 10               BNE @start_in_world
+
+$4097: A9 00               LDA #$00
+$4099: 85 0B               STA game_mode       ;mode_suspended
+$409B: 85 F5               STA wind_direction  ;wind_dir_west
+$409D: A9 FF               LDA #$FF
+$409F: 85 CD               STA music_volume
+$40A1: 20 31 51            JSR load_dungeon
+$40A4: 4C 11 64            JMP cmd_done
+
+@start_in_world:
+;---> ENHANCEMENT END
+[...]
+$4097: A9 01               LDA #$01
+$4099: 85 0B               STA game_mode       ;mode_world
+$409B: 85 F5               STA wind_direction  ;wind_dir_north
+[...]
+$40A3: A9 FF               LDA #$FF
+$40A5: 85 CD               STA music_volume
+[...]
+```
+
+#### *Dungeon startup code*
+The retail edition first loads the dungeon code, then initializes the game-state variables assuming entry from the surface cave mouth. We will extract the loading portion (including music) into a new subroutine. This way loading a saved game can retain the state variables exactly as saved from last session.
+
+```
+begin_dng_load:
+$511B: 20 31 51            JSR load_dungeon   ; <-- ADDED
+; SECTION "A" WAS HERE
+$511E: A9 01               LDA #dng_dir_east
+$5120: 85 10               STA dng_direction  ; stored with PRTY
+$5122: A5 FA               LDA temp_x
+$5124: 85 00               STA player_xpos    ; stored with PRTY
+$5126: A5 FB               LDA temp_y
+$5128: 85 01               STA player_ypos    ; stored with PRTY
+$512A: A9 00               LDA #$00
+$512C: 85 0C               STA dungeon_level  ; stored with PRTY
+; SECTION "B" WAS HERE
+$512E: 4C 11 64            JMP cmd_done
+
+load_dungeon:
+; SECTION "A"
+$5131: A9 00               LDA #music_off
+$5133: 20 20 03            JSR music_ctl
+$5136: A9 04               LDA #disk_dungeon
+$5138: 20 42 08            JSR j_request_disk
+$513B: 20 1B 08            JSR j_primm_cout
+$513E: 84 C2 CC CF [...]   .BYTE "BLOAD DNGD,A$8C00"
+$5152: 20 5E 51            JSR load_map_dungeon
+$5155: A9 03               LDA #mode_dungeon
+$5157: 85 0B               STA game_mode      ; stored with PRTY
+; SECTION "B"
+$5159: A9 C4               LDA #music_Dungeon
+$515B: 20 20 03            JSR music_ctl
+
+$515E: 60                  RTS                ; <-- ADDED
+```
+
+A fair number of additional bytes were needed to implement this feature. Several optimizing rewrites were needed to fit it. See the section below on "Space Optimizations".
+
+
+***
+## Select an active character in combat for faster exploration in dungeon rooms.
+
+### Goal
+Import a useful feature from Ultima V and direct all combat commands to a single character, instead of taking turns through all of them.
+
+### Analysis
+This feature is imported nearly verbatim from the Commodore 64 Remastered edition. Only `active_char_combat_start` is changed: skip the call to `j_clearkbd` and just RTS.
+
+### Implementation
+The hooks are injected as follows:
+
+```
+src/patchedgame/program/ULT4.s
+
+begin_combat:
+$716E: A9 02               LDA #music_combat
+$7170: 20 20 03            JSR music_ctl
+---> : 20 06 FB            JSR j_active_char_combat_start
+$7173: 2C 10 C0            BIT hw_STROBE
+$7176: A9 00               LDA #$00
+$7178: 85 B8               STA key_buf_len
+start_players_turn:
+---> : 20 09 FB            JSR j_active_char_player_turn
+; $717A: A9 01               LDA #$01              ;REMOVE
+; $717C: 85 D4               STA curr_player       ;REMOVE
+$717E: 85 C5               STA curr_player_turn
+[...]
+@check_fled_or_slept:
+$7194: A6 D4               LDX curr_player
+$7196: BD 9F EF            LDA combat_player_tile-1,X
+$7199: F0 F6               BEQ @end_turn
+$719B: C9 38               CMP #$38     ;#tile_human_prone
+$719D: F0 F2               BEQ @end_turn
+---> : 20 0C FB            JSR j_active_char_check
+; $719F: 20 4B 08            JSR j_update_view     ;REPLACE
+$71A2: 20 F2 84            JSR invert_player_name
+[...]
+@invalid_key:
+---> : 20 0F FB            JMP j_active_char_check_command
+; $721B: 4C 51 41            JMP done_what         ;REPLACE
+combat_cmd_done:
+$721E: A5 C5               LDA curr_player_turn
+```
+
+See `src/trainer/TRAINERS.s` for the actual routines called by the above hooks.
+
+
+***
+## Trainer menu to optionally enable cheat codes.
+
+### Goal
+During the initial loading screen, press 'T' to see the "Trainer" menu and enable cheat codes.
+
+### Analysis
+The menu layout and code was ported nearly verbatim from the Remastered edition for Commodore 64. Adjustments were made to accommodate Apple arrow keys and lack of color highlighting.
+
+I chose to make the menu hidden unless invoked because I prefer the aesthetic of preserving the original experience as much as possible. I'm not against enhancements, but if they can be invisible and non-intrusive to those who would rather ignore them, so much the better.
+
+### Implementation
+The INIT routine concludes with running the BOOT file at $6000. It is a simple matter to conditionally run the MENU file instead, at the same address, which will then delegate to the BOOT file upon conclusion, overwriting itself.
+
+```
+src/patchedgame/program/INIT.s
+
+$4126: 20 1B 08            JSR j_primm_cout
+$4129: 84 C2 CC CF [...]   .BYTE "BLOAD SHP1"
+$4135: 84 C2 CC CF [...]   .BYTE "BLOAD TBLS,A$E000"
+$4148: 84 C2 CC CF [...]   .BYTE "BLOAD HTXT,A$E400"
+; begin modification
+$415B: 00                  .BYTE 0
+$415C: AD 00 C0            LDA hw_KEYBOARD
+$415F: C9 54               CMP #'T'
+$4161: F0 16               BEQ trainer_menu
+$4163: 20 1B 08            JSR j_primm_cout
+$4166: 84 C2 D2 D5 [...]   .BYTE "BRUN BOOT,A$6000"
+$4178: 00                  .BYTE 0
+trainer_menu:
+$4179: 20 1B 08            JSR j_primm_cout
+$417C: 84 C2 D2 D5 [...]   .BYTE "BRUN MENU,A$6000"
+
+src/patchedgame/program/MENU.s
+
+done:
+$6018: 20 1B 08            JSR j_primm_cout
+$601B: 84 C2 D2 D5 [...]   .BYTE "BRUN BOOT,A$6000"
+$602D: 00                  .BYTE 0
+```
+
+For simplicity I chose to store the trainer settings, as selected by the player, in an otherwise unused area of memory that remains untouched throughout game play. There is a gap between the largest overlay and DOS 3.3 that I chose to exploit for this purpose.
+
+DOS initially occupies $9600 - $BFFF, but after the "MAXFILES 1" command early in the INIT routine, the area from $9600 - $9AA5 is released. (MAXFILES is initally 3; each file table occupies $253 bytes: $100 data, $100 track/sector list, $2D file control block, $1E file name, $08 pointers to data/ts_list/fcb/next_table.)
+
+Overlays are loaded at $8800, the largest of which is LORD, ending at $998C. This leaves a gap of $119 bytes from $998D - $9AA5.
+
+I chose to reserve 16 bytes at $9A90 - $9A9F for trainer settings. The trainer routines directly check these memory locations to determine if each trainer is active or not.
+
+Furthermore, since I am already freely adjusting byte counts with other source modifications, I decided not to mimic MagerValp's approach of preserving the byte count of the original code. Instead of replacing existing bytes with JSR to external trainers, I directly injected patch code into the places needed.
+
+
+***
+## Trainers for free items.
+
+### Goal
+To alleviate grinding for players who dislike that aspect of gameplay, make certain inventory items freely available, never consumed.
+
+### Analysis
+These can all be done with simple patches to skip the checks for possession and corresponding decrements.
+
+Items selectable in the Trainer menu include:
+* Unlimited Magic
+* Unlimited Food
+* Unlimited Torches
+* Unlimited Keys
+* Unlimited Gems
+
+### Implementation
+```
+src/patchedgame/program/ULT4.s
+
+choose_spell:
+---> : AD 90 9A            LDA trainer_magic
+---> : D0 3C               BNE @trainer_magic
+$48D3: AC 21 49            LDY current_spell
+$48D6: B9 40 ED            LDA mixtures,Y
+$48D9: D0 03               BNE :+
+$48DB: 4C E0 41            JMP done_have_none
+[...]
+@deduct_mp:
+$490D: 91 FE               STA (ptr1),Y
+@trainer_magic:                  ; <--- added label
+$490F: AD 21 49            LDA current_spell
+[...]
+$491E: 6C FE 00            JMP (ptr1)
+
+cmd_ignite:
+$5592: 20 21 08            JSR j_primm
+$5595: C9 E7 EE E9 [...]   .BYTE "Ignite torch!"
+---> : AD 92 9A            LDA trainer_torch
+---> : D0 0A               BNE :+
+$55A4: A0 08               LDY #party_stat_torches
+$55A6: 20 4F 85            JSR dec_stat
+$55A9: B0 03               BCS :+
+$55AB: 4C E0 41            JMP done_have_none
+$55AE: A9 64       :       LDA #100
+$55B0: 85 11               STA light_duration
+
+cmd_jimmy_lock:
+---> : AD 93 9A            LDA trainer_jimmy
+---> : D0 0A               BNE :+
+$55E3: A0 0A               LDY #party_stat_keys
+$55E5: 20 4F 85            JSR dec_stat
+$55E8: B0 03               BCS :+
+$55EA: 4C E0 41            JMP done_have_none
+$55ED: A9 3B       :       LDA #tile_door_unlocked
+
+cmd_peer_gem:
+$585E: 20 21 08            JSR j_primm
+$5861: D0 E5 E5 F2 [...]   .BYTE "Peer at "
+---> : AD 94 9A            LDA trainer_peer
+---> : D0 0A               BNE :+
+$586A: A0 09               LDY #party_stat_gems
+$586C: 20 4F 85            JSR dec_stat
+$586F: B0 03               BCS :+
+$5871: 4C 51 41            JMP done_what
+$5874: 20 21 08    :       JSR j_primm
+$5877: E1 A0 E7 E5 [...]   .BYTE "a gem!"
+
+eat_food:
+$65FE: 85 D8               STA zp_number1
+$6600: F8                  SED 
+---> : AD 91 9A            LDA trainer_food
+---> : D0 3B               BNE @done
+[...]
+$662C: D8          @done:  CLD 
+$662D: 60                  RTS
+```
+
+
+***
+## Trainer to steer the balloon.
+
+### Goal
+During ordinary play, the only way to control movement while aloft in the balloon is indirectly by using spells to control the wind. With this trainer active, the balloon ignores wind and the player may freely travel with ordinary movement commands, unhindered by terrain.
+
+I have taken MagerValp's trainer one step further and allowed the balloon to climb altitude twice. The first climb reaches steering height; a second climb reaches wind height, during which the balloon behaves as it does without the trainer. Conversely, descending from wind height returns the player to steering height, and a second descent will attempt to land the balloon.
+
+### Analysis
+There are two game variables related to the balloon. The retail edition happens to keep them in sync at all times, but we are lucky they did not take the optimization of folding them into a single variable; it is very convenient for developing this trainer that their two purposes are kept apart.
+
+* `terrain_occlusion` is checked by the line-of-sight calculations while rendering the world map.
+* `balloon_movement` is checked by command validation routines and the wind drifting routine.
+
+For our needs, we can leave the first alone and alter the second from having two states to having three states.
+
+The values for `terrain_occlusion` and `trainer_balloon` are therefore unchanged from the retail and C64 editions, respectively.
+
+| VARIABLE | on | off |
+| - | - | - |
+| `terrain_occlusion` | $00 | $ff |
+| `trainer_balloon` | $01 | $00 |
+
+We are lucky again that `terrain_occlusion` is the only one stored in the saved game file. While it means we cannot distinguish between "steering" and "drifting" across a game reboot, it also means our saved games will remain compatible with the retail edition. (This would not be so if we were to write "steering" into a saved game, as the retail edition wouldn't know what to do with that value.) This also means we are free to re-assign different values to all states for `balloon_movement` to minimize the math needed for new code. The rest of this section explores which values might be optimal.
+
+#### Choosing values for balloon movement states
+There are several regions of code I needed to re-formulate. Using "L,D,S" as shorthand for Land, Drift, and Steer values, "M" as shorthand for the Movement variable, and "T,O" as shorthand for the current values of the Trainer and Occlusion variables:
+```
+1. LOAD      M =: S if O && T, else D if O, else L
+2. KLIMB     M =: S if L && T, else D
+3. DESCEND   M =: S if D && T, else L if over grass
+4. MOVE      allow if S
+5. X-IT      allow if L
+6. END TURN  skip mobs if D || S
+7. TILE      skip effect if D || S
+8. WIND      drift if D
+```
+SAVE needs no change regardless of how I re-assign values to `balloon_movement`. It will continue to disregard that variable and store only `terrain_occlusion`.
+
+To use as few bytes as possible, I tried to lean heavily on flags Carry, Zero, and Negative, and instructions INX, DEX, INC, DEC, LSR, ASL, ORA, AND. My explorations focused on choosing the best three values among candidates -1, 0, 1, 2.
+
+Note that `D || S == not L`, and that L can be trivially tested by bending the rules of clean semantic separation and checking `terrain_occlusion` for zero. Formulas that depend only on L are not considered in evaluation of candidate value-sets since their byte counts are unaffected by any choice of movement values.
+
+The following table shows the number of additional bytes needed for a given set of L,D,S values. The three rows show the choices that yielded the smallest results for Load, Klimb, and Descend, respectively. 
+| L |  D | S | LOAD | KLIMB | DESCEND | MOVE | WIND | TOTAL |
+| - |  - | - | - | - | - | - | - | - |
+| 0 |  1 | 2 |   9 |  15 |  17 |  20 |   5 |  66 |
+| 1 | -1 | 0 |  11 |  12 |  20 |  16 |   4 |  63 |
+| 2 | -1 | 0 |  13 |  12 |  19 |  16 |   4 |  64 |
+
+The overall winning set was 1, -1, 0. Implementations for this set are shown below.
+
+
+### Implementation
+
+All code is in `src/patchedgame/program/ULT4.s` except WIND, which is in `src/patchedgame/program/SUBS.s`.
+
+Each region shows both retail and revised code for quick comparison. Code removed from retail is marked with a left arrow `<---`, and code added by revision is marked with a right arrow `--->`.
+
+Each "Logic" statment from above is repeated to show the intended semantic effect, followed by a "Formula" in mathematical terms that mimics how the actual code implements the logic.
+
+__LOAD__
+* Logic
+  * M =: S if O && T, else D if O, else L
+* Formula
+  * M = O ? (T - 1) : (O + 1)
+```
+;      $00 occlude_on  => $01 landed
+;      $ff occlude_off:
+;      $01 trainer_on  => $00 steer
+;      $00 trainer_off => $ff drift
+game_start:
+---> : A6 0D               LDX terrain_occlusion
+---> : E8                  INX
+---> : D0 04               BNE :+
+---> : AE 96 9A            LDX trainer_balloon
+---> : CA                  DEX
+---> : 86 F4       :       STX balloon_movement
+$40AD: A9 00               LDA #$00
+$40AF: 85 0A               STA current_location
+```
+
+__KLIMB__
+* Logic
+  * M =: S if L && T, else D
+  * note L implies 'not O'
+* Formula
+  * M = O ? -1 : T - 1
+  * O = -1
+```
+cmd_klimb:
+[...]
+;      $ff occlude_off => $ff drift
+;      $00 occlude_on:
+;      $00 trainer_off => $ff drift
+;      $01 trainer_on  => $00 steer
+$56C5: A5 0E               LDA player_transport
+$56C7: C9 18               CMP #tile_balloon
+$56C9: D0 C1               BNE @deny
+---> : A6 0D               LDX terrain_occlusion
+---> : D0 06               BNE :+
+---> : C6 0D               DEC terrain_occlusion
+---> : AE 96 9A            LDX trainer_balloon
+---> : CA                  DEX 
+---> : 86 F4       :       STX balloon_movement
+$56D7: 20 21 08            JSR j_primm
+$56DA: E1 EC F4 E9 [...]   .BYTE "altitude"
+<--- : A9 FF             ; LDA #$FF
+<--- : 85 F4             ; STA balloon_movement
+<--- : 85 0D             ; STA terrain_occlusion
+$56E4: 4C 13 64            JMP cmd_done
+```
+
+__DESCEND__
+* Logic
+  * M =: S if D && T, else L if over grass
+* Formula
+  * note bit $02 is only on if M == D
+  * if not (M/2 & T): M = 0
+  * else if grass: M = 1, O = 0
+```
+---> print_descend:
+---> : 20 21 08            JSR j_primm
+---> : C4 E5 F3 E3 [...]   .BYTE "Descend "
+---> : 60                  RTS 
+cmd_descend:
+$4F84: A5 0E               LDA player_transport
+$4F86: C9 18               CMP #tile_balloon
+$4F88: F0 44               BEQ @balloon
+---> : 20 74 4F            JSR print_descend    ;inline code moved above to subroutine
+$4F8D: A5 0A               LDA current_location
+[...]
+;      $ff drift && $01 trainer_on => $00 steer
+;      $00 steer  => regular game logic
+;      $01 landed => regular game logic
+@balloon:
+---> : A5 F4               LDA balloon_movement
+---> : 4A                  LSR 
+---> : 2D 96 9A            AND trainer_balloon
+---> : F0 0B               BEQ @try_land
+---> : E6 F4               INC balloon_movement
+---> : 20 77 4F            JSR print_descend    ;re-use extracted subroutine
+---> : 20 C9 86            JSR print_newline
+---> : 4C 13 64    @done   JMP cmd_done
+---> @try_land:
+$4FE1: 20 21 08            JSR j_primm
+$4FE4: CC E1 EE E4 [...]   .BYTE "Land Balloon"
+$4FF2: A5 C8               LDA tile_under_player
+$4FF4: C9 04               CMP #tile_grass
+$4FF6: D0 0A               BNE @not_here
+---> : A9 01               LDA #balloon_landed
+---> : 85 F4               STA balloon_movement
+$4FFC: A9 00               LDA #occlusion_on
+<--- : 85 F4             ; STA balloon_movement  ;no longer same value
+$4FFE: 85 0D               STA terrain_occlusion
+$5000: F0 DC               BEQ @done  ; always
+@not_here:
+[...]
+```
+
+__MOVE__
+* Logic
+  * allow if S
+* Formula
+  * do if M == 0
+```
+cmd_direction_up: [down, left, right]
+[...]
+$4270: A5 0E               LDA player_transport
+$4272: C9 18               CMP #tile_balloon
+$4274: D0 10               BNE @check_ship
+---> : A5 F4               LDA balloon_movement
+---> : D0 09               BNE @not_steering
+---> : 20 9D 83            JSR print_north [south, west, east]
+---> : 20 0F 08            JSR j_move_north [south, west, east]
+---> : 4C 13 64            JMP cmd_done
+@not_steering:
+$42B7: 4C 54 42            JMP done_drift_only
+@check_ship:
+```
+
+__X-IT__
+* Logic
+  * allow if L
+* Formula
+  * note that when O == 0, M == L
+```
+cmd_x_it:
+[...]
+$5D60: A5 0E               LDA player_transport
+[...]
+$5D6E: C9 18               CMP #$18     ;#tile_balloon
+$5D70: F0 14               BEQ @balloon
+[...]
+@balloon:
+<--- : A5 F4             ; LDA balloon_movement
+---> : A5 0D               LDA terrain_occlusion
+$5D88: F0 03               BEQ @find_empty_slot
+$5D8A: 4C A1 41            JMP done_not_here
+```
+
+__END TURN__
+* Logic
+  * skip mobs if D || S
+* Formula
+  * note that when O == -1, M == D or S
+```
+@player_done:
+[...]
+<--- : A5 F4             ; LDA balloon_movement
+---> : A5 0D               LDA terrain_occlusion
+$63D9: 30 0C               BMI @update_dungeon
+$63DB: 20 B5 6B            JSR check_water_hazards
+$63DE: 20 2E 66            JSR spawn_monsters
+$63E1: 20 7A 67            JSR mobs_act
+$63E4: 20 B5 6B            JSR check_water_hazards
+@update_dungeon:
+```
+
+__TILE__
+* Logic
+  * skip effect if D || S
+* Formula
+  * note that when O == -1, M == D or S
+```
+tile_effect:
+[...]
+<--- : A5 F4             ; LDA balloon_movement
+---> : A5 0D               LDA terrain_occlusion
+$6443: 10 01               BPL +
+$6445: 60                  RTS          ;airborne
+```
+
+__WIND__
+* Logic
+  * drift if D
+* Formula
+  * drift if M < 0
+```
+update_balloon:
+<--- : A5 0E             ; LDA player_transport
+<--- : C9 18             ; CMP #tile_balloon
+<--- : D0 24             ; BNE @no_drift
+$0B23: A5 F4               LDA balloon_movement
+---> : 10 20               BPL @no_drift  ;was BEQ
+```
+
+***
+## Trainer to avoid combat.
+
+### Goal
+When the player is about to be attacked, prompt to ask if they'd like to avoid the encounter. No combat can occur without player consent.
+
+### Analysis
+There are three places in code where a monster may attempt to initiate combat: wandering encounter on the surface, wandering encounter in a dungeon, and crossing a bridge.
+
+Each of these needs to check whether the trainer is active, and if so, call a subroutine that prompts the player for input before proceeding.
+
+The subroutine itself is borrowed from the C64 remaster, with a small modification. On C64 the JSR calls to this routine are patched into code when the trainer is selected. On Apple, I've chosen to avoid the patching process to save memory; instead, I have the subroutine check whether the trainer is active, and if not, return the same value as if the player had responded to allow combat.
+
+One further tweak is needed to print the "Attacked by {monster}" prompt in the dungeon. The retail edition simply enters combat with no text prompt. I've extracted that prompt into a new subroutine that expects the monster type to be stored in the variable `foe_type_encountered`.
+
+Finally, if the player chooses not to be attacked in the dungeon on the monster's turn, I'd like to allow the player to initiate attack on their own turn. Without this enhancement, pressing the "A" key to attack while standing in the same square as an opponent would print the nonsensical response "Attack what?" because the original game never expected the player to need to initiate attack with a command. They would simply move into the same space as a foe and combat would automatically begin.
+
+### Implementation
+First, I'll show the refactor of `attacked_by`. This alters the expectation of where to find the monster type, from `object_tile_type,x` (not appropriate for dungeon) to `foe_type_encountered`.
+
+```
+ORIGINAL
+
+player_attacked:
+	jsr j_update_view
+
+	jsr j_primm
+	.byte $8d, "ATTACKED BY", $8d, 0
+	jsr print_attacker_name
+
+	ldx zp_cur_mob_index
+	lda object_xpos,x
+	[...]
+
+print_attacker_name:
+	ldx zp_cur_mob_index
+	lda object_tile_type,x
+	;(continue to next routine)
+print_target_name:
+```
+
+The text prompt is moved to a new routine, and the `print_attacker_name` prologue is inlined at the one and only placed that called it.
+
+```
+REFACTOR
+
+player_attacked:
+	jsr j_update_view
+
+>>	ldx zp_cur_mob_index    ;INLINED 'print_attacker_name'
+>>	lda object_tile_type,x
+
+>>	sta foe_type_encountered  ;set up input
+>>	jsr attacked_by           ;new call
+
+	ldx zp_cur_mob_index
+	lda object_xpos,x
+	[...]
+
+attacked_by:
+	jsr j_primm
+	.byte $8d, "ATTACKED BY", $8d, 0
+>>	lda foe_type_encountered
+	;(continue to next routine)
+print_target_name:
+	[...]
+```
+
+Next, I'll show the injection of the `check_avoid` routine for the trainer option.
+
+```
+player_attacked:
+	jsr j_update_view
+	ldx zp_cur_mob_index
+	lda object_tile_type,x
+	sta foe_type_encountered
+	jsr attacked_by
+>>	bne :+                 ;We must restore X register if
+>>	ldx zp_cur_mob_index   ;returning to 'mobs_act_towne',
+>>	rts                    ;so it can continue dex loop.
+:	ldx zp_cur_mob_index
+	lda object_xpos,x
+	[...]
+
+attacked_by:
+	jsr j_primm
+	.byte $8d, "ATTACKED BY", $8d, 0
+	lda foe_type_encountered
+>>	jsr print_target_name  ;Can't just append 'check_avoid'
+>>	jsr check_avoid        ;to 'print_target_name' because
+>>	rts                    ;that's called from other places.
+print_target_name:
+	[...]
+```
+
+Injections for dungeon and bridge attacks.
+
+```
+cmd_attack:
+	jsr j_primm
+	.byte "Attack-", 0
+	lda game_mode
+	cmp #mode_dungeon
+	bne :+
+>>	lda #$00               ;Allow dungeon attack check, but
+>>	sta zp_trainer_avoid   ;don't prompt player to avoid
+>>	jsr dng_check_attacked ;since permission is implicit.
+	jmp done_what
+:	jsr input_direction  ;not dungeon
+	[...]
+
+cmd_done:
+[...]
+@update_dungeon:
+[...]
+	jsr j_print_direction
+>>	lda trainer_avoid      ;Allow avoid prompt when the
+>>	sta zp_trainer_avoid   ;player moves into a monster.
+	jsr dng_check_attacked
+	[...]
+
+dng_check_attacked:
+	sta foe_type_encountered
+	sta foe_type_combat
+>>	lda zp_trainer_avoid   ;skip "ATTACKED BY" text
+>>	beq :+                 ;if trainer is inactive
+>>	jsr attacked_by        ;because it wasn't in
+>>	bne :+                 ;the original game.
+>>	rts
+:	lda player_xpos
+	[...]
+
+tile_effect:
+[...]
+	jsr j_primm
+	.byte $8d, "BRIDGE TROLLS!", $8d, 0
+	jsr check_avoid  ; <-- ADDED
+	bne :+           ; <-- ADDED
+	rts              ; <-- ADDED
+:	lda #tile_troll
+	sta foe_type_encountered
+	[...]
+```
+
+And lastly, the new `check_avoid` trainer itself.
+```
+;OUTPUT: BEQ for avoided, BNE for allowed
+check_avoid:
+	ldx trainer_avoid
+	dex
+	bne :+  ;-1 means no trainer, allow without prompt
+	jsr j_primm
+	.byte "Avoid? ", 0
+	jsr input_char
+	cmp #'Y'
+:	rts
+```
+
+***
+## Trainer to enable rapid movement around the world.
+
+### Goal
+The 'T' key is used to Talk with NPCs in townes, but has no purpose on the world surface. It can be re-used to Teleport instead.
+
+### Analysis
+This trainer was written by MagerValp for the Commodore 64 remaster, taking advantage of the existing teleport routine in the SUBS file used for moongate travel. Five types of teleport destination were supported: Towne, Dungeon, Shrine, Location (castle or village), and arbitrary world X/Y Coordinate. There are 8 locations each for the 4 categories supported, but in the existing retail location table, Townes are sandwiched between Castles and Village, making the math lightly more complicated.
+
+Here's a visual summary of the location_map_x/y tables in ULT4.s
+```
+CCCCTTTTTTTTVVVVDDDDDDDDSSSSSSSS
+12341234566856781234567812345678
+````
+
+To fit in the more limited memory on Apple 2, I simplified the logic by combining the first two, and accepting a LETTER as input instead of a NUMBER for all location types, same as the way coordinates are input. For towne-like locations this has the additional benefit of matching exactly the in-game letter assignments used to view those locations from the observatory.
+```
+TTTTTTTTTTTTTTTTDDDDDDDDSSSSSSSS
+ABCDEFGHIJKLMNOPABCDEFGHABCDEFGH
+````
+
+Upon teleporting, the C64 code clears the entire object table, including any transports that might be on the world map. I altered the trainer to only clear the "monster" region of the object table (slots 0-7), leaving alone any chests and transports.
+
+### Implementation
+The full trainer code can be found in `src/trainer/TRAINERS.s`.
+
+The injection in main code is a simple subroutine call, which either returns if Talk is appropriate or else pops the return address and jumps directly to cmd_done after potentially calling `jsr j_player_teleport`.
+```
+src/patchedgame/program/ULT4.s
+
+cmd_talk:
+---> : 20 00 FD            JSR j_trainer_teleport
+$5AD5: 20 21 08            JSR j_primm
+$5AD8: D4 E1 EC EB [...]   .BYTE "Talk-"
+```
+
+
+***
+## Trainer to disable the idle "pass" timer.
+
+### Goal
+There is a real-world timer for taking each turn. If you wait too long, the game automatically makes a "pass" move for you, as if you'd pressed the spacebar. This can cause monsters to creep up on you, and other unwanted effects, while you might be pondering your real-world notes or the game map.
+
+You can always pause the turn timer with a command such as Zstats that has no side effects. This trainer makes that extra step unnecessary.
+
+### Analysis
+There are two places where the timeout has an automatic effect. We'll add a check when the trainer is active to ignore that timeout and keep waiting.
+
+### Implementation
+The code sections at `next_turn` and `combat_take_turn` are identical. The same patch is applied to each.
+
+```src/patchedgame/program/ULT4.s
+
+$40BA: 20 21 08            JSR j_primm
+$40BD: 8D 1E 00            .BYTE ">"
+$40C0: 20 00 08    :       JSR j_waitkey
+$40C3: C9 00               CMP #char_none
+$40C5: D0 08               BNE :+
+---> : AD 90 9A            LDA trainer_pass
+---> : D0 F4               BNE :-             ;back to j_waitkey
+$40C7: 4C 45 41            JMP done_pass
+$40CA: C9 A0       :       CMP #char_space    ;still allow deliberate pass
+$40CC: D0 03               BNE :+
+$40CE: 4C 45 41            JMP done_pass
+[..]               :
+```
+
+
+***
+## Trainer to ask confirmation before exiting a towne.
+
+### Goal
+One of the more frustrating aspects of exploring a towne can be accidentally walking beyond its boundaries and having to wait for disk access to load the world map, then wait again to re-enter the towne. It would be nice if the game asked you before leaving a towne so you have an opportunity to decline.
+
+### Analysis
+We can write a single new subroutine to prompt the player for confirmation, then call it from each of the directional movement commands. Each call site will need its own unique check to discover whether the intended movement would take the player beyond the towne boundaries. (Castles and villages are also covered by this change.)
+
+### Implementation
+The following patches are inserted, along with the new `askexit` routine.
+
+```
+src/patchedgame/program/ULT4.s
+
+cmd_direction_up:
+[...]
+@towne:
+>>	lda player_ypos
+>>	bne @north
+>>	jsr askexit
+>>@north:
+	dec player_ypos
+	lda player_ypos
+	bpl @done
+
+cmd_direction_down:
+[...]
+@towne:
+>>	lda player_ypos
+>>	cmp #xy_last_towne - 1
+>>	bne @south
+>>	jsr askexit
+>>@south:
+	inc player_ypos
+	lda player_ypos
+	cmp #xy_last_towne
+	bcc @done
+
+cmd_direction_left:
+[...]
+@towne:
+>>	lda player_xpos
+>>	bne @west
+>>	jsr askexit
+>>@west:
+	dec player_xpos
+	lda player_xpos
+	bpl @done
+
+cmd_direction_right:
+[...]
+@towne:
+>>	lda player_xpos
+>>	cmp #xy_last_towne - 1
+>>	bne @east
+>>	jsr askexit
+>>@east:
+	inc player_xpos
+	lda player_xpos
+	cmp #xy_last_towne
+	bcc @done
+
+
+askexit:
+	lda trainer_exit
+	beq @exit
+	jsr j_primm
+	.byte "Exit? ", 0
+	jsr input_char
+	cmp #'Y'
+	beq @exit
+	pla    ;abort remainder of call, which would actually
+	pla    ;change X,Y position then `jmp leave_to_world`
+@exit:
+	rts
+```
+
+
+***
+## Buy-back weapon at half price doesn't carry the hundreds place.
+
+### Symptom
+Most things can be sold for half their buy value, but some sell for less. Maces in particular have no resale value at all. 
+
+### Analysis
+This is a debatable fix. The wording in the printed manual strongly suggests that the erratic values were discovered during testing, but rather than change the code to make the formula consistent, they instead embraced it as flavor for world-building and edited the lore to account for it:
+> The weapon shops also offer liberal trade-ins on used equipment, although if thy axe is greatly notched from battle, do not expect much for it.
+> — _The History of Britannia as told by Kyle the Younger_
+
+I'm not entirely convinced it was intentional, though. Had the manual called attention to "mace" rather than "axe", or if maces were not reduced completely to zero, I'd probably have assumed it was deliberate and not bothered investigating at all; but as it stands it feels to me like a lazy mistake. So rather than taking a firm stance on whether this pricing scheme should be considered as canon or as a flaw, I implemented this modification as an optional trainer so the player may choose for themselves.
+
+The inconsistency is caused by oversimplified math logic. Each byte of the 4-digit Binary-Coded-Decimal (BCD) price is halved independently without carry. Thus a 2500 value item will sell for 1200 rather than 1250. Since maces are bought for 100, this renders their sale price as 0.
+
+```
+$8AE9: B9 E0 8B            LDA price,Y
+$8AEC: 20 28 8C            JSR decode_bcd_value
+$8AEF: 4A                  LSR 
+$8AF0: 20 10 8C            JSR encode_bcd_value
+$8AF3: 8D 00 8A            STA payment
+$8AF6: B9 E1 8B            LDA price + 1,Y
+$8AF9: 20 28 8C            JSR decode_bcd_value
+$8AFC: 4A                  LSR 
+$8AFD: 20 10 8C            JSR encode_bcd_value
+$8B00: 8D 01 8A            STA payment + 1
+```
+
+### Fix
+Add a few instructions to honor the carry flag if the trainer option is enabled.
+
+```
+src/patchedgame/towne/SHP0.s
+	lda price,y
+	jsr decode_bcd_value
+	lsr
+	php                 ;PRICE_FIX preserve carry flag
+	jsr encode_bcd_value
+	sta payment
+	lda price + 1,y
+	jsr decode_bcd_value
+	plp                 ;PRICE_FIX restore carry flag
+	bcc :+              ;PRICE_FIX use carry flag ...
+	ldx trainer_price   ;PRICE_FIX ... if option is enabled
+	beq :+              ;PRICE_FIX
+	adc #99             ;PRICE_FIX add 100 (bcc implies sec)
+:	lsr
+	jsr encode_bcd_value
+	sta payment + 1
+```
+Fortuitously, all items in the armour shop have the same sale value for both variations of the formula. Since no other shops have a buy-back policy, only the weapons patch above is needed.
+
+
+***
+## Library shelf lettering makes one puzzle somewhat awkward.
+
+*SPOILERS WITHIN*
+
+### Symptom
+An apparently off-hand quip by one character is actually a puzzle hint. If the player asks where to find Truth, he is told by a librarian to "look under 'T'." But in the visual layout of the library, the sought item appears to be actually filed under 'R'.
+
+### Analysis
+The lettering on the library shelves indicates the contents are stored alphabetically. Furthermore, the inventory is sparse, as not every letter is represented. Tomes spanning several letters are stored on each shelf. This is obviously a design concession to the limited real estate on the screen; there is only room to draw six shelves. However, this is credible for a small library, so the world immersion is not broken.
+
+The letters chosen for display are reasonably spaced apart in the alphabet:
+
+    -A- -E- -I- -N- -R- -V-
+
+However, it's sort of ambiguous which space represents 'T'. Discovering that the target location is directly under 'R' feels inelegant.
+
+I've chosen to replace the letters on the library shelves as follows:
+
+    -A- -E- -J- -O- -T- -Z-
+
+This retains plausible alphabetic spacing while making the puzzle more satisfyingly consistent.
+
+Comparison of the gap count between letters:
+```
+A---E---I----N---R---V----
+A---E----J----O----T-----Z
+```
+
+### Fix
+A binary patch of four bytes can achieve this goal. Three-byte runs are used to provide context and help ensure the correct bytes are patched.
+
+```
+patches/towne/MAPB.prg.patch
+
+offset(0067) match(7c 6d 7a) replace(7c 6e 7a)
+offset(00a7) match(7c 71 7a) replace(7c 73 7a)
+offset(00e3) match(7a 68 7b) replace(7a 69 7b)
+offset(00e7) match(7c 75 7a) replace(7c 79 7a)
+```
+
+
+***
+## Gender question did not support non-binary; add a neutral symbol.
+
+### Goal
+When asked "Art thou Male or Female?" you can answer 'N' (for "no" or "non-binary"). Your character's gender symbol will be a neutral circle in the "Ztats" screen.
+
+### Analysis
+The question is only posed once, and stores a single value to a known location, never modified again, only checked for display. It is fairly simple to add a third test for input and match it with a third symbol. There are no spare slots in the font table for a new glyph, but there is an existing circle at $1B that seems appropriate enough.
+
+### Implementation
+Only eight bytes are needed for this feature. A small price for a big inclusive win.
+
+```
+src/patchedgame/program/BOOT.s
+
+$6BA9: 20 1E 08            JSR j_primm_xy
+$6BAC: C1 F2 F4 A0 [...]   .BYTE "Art thou Male or Female?"
+[...]
+@input_sex
+$6BD0: 20 F4 6A            JSR input_char
+$6BD3: C9 CD               CMP #'M
+$6BD5: F0 08               BEQ @male
+$6BD7: C9 C6               CMP #'F'
+$6BD9: F0 08               BEQ @female         ; ENHANCEMENT
+$6BDB: C9 CE               CMP #'N'            ; ENHANCEMENT: for "no" or "non-binary"
+$6BDD: D0 F1               BNE @input_sex
+$6BDF: A9 1B               LDA #glyph_neutral  ; ENHANCEMENT
+$6BE1: D0 06               BNE @run_newgame    ; ENHANCEMENT
+$6BDB: A9 7B     @female   LDA #glyph_female
+$6BDD: D0 02               BNE @run_newgame
+$6BDF: A9 5C       @male   LDA #glyph_male
+@run_newgame:
+[...]
+
+```
+
+
+***
+## Campfire behaves more sensibly in combat.
+
+### Goal
+There is a talking campfire in Yew. Like any other NPC, it can be attacked. It behaves like a generic NPC in combat, though; we can do better. Rather than having it walk up to you and punch you, let's make it stationary and spitting ranged fire.
+
+### Analysis
+We need to add two special cases to the code: first in the movement routine, and second in the ranged attack logic. Both of these are straightforward and simple.
+
+### Fix
+In the 'try_foe_move' routine, add a case next to 'tile_reaper' that makes 'tile_camp_fire' behave the same.
+
+```
+src/patchedgame/program/ULT4.s
+
+@try_foe_move:
+[...]
+:	cmp #tile_reaper
+	bne :+
+	jmp check_tile_effect
+
+:	cmp #tile_camp_fire   ;ADDED
+	bne :+                ;ADDED
+	jmp check_tile_effect ;ADDED
+
+:	lda #$02
+	sta zp_foe_attempts
+```
+
+In the 'get_rangeattack_type' routine, add a case that maps 'tile_camp_fire' to 'tile_field_fire'. With the size optimizations I made, this is now implemented with a pair of lookup tables.
+
+```
+range_foe:
+	.byte 0
+	.byte tile_class_mage
+	.byte tile_camp_fire    ;ADDED
+	.byte tile_lord_british
+[...]
+range_sprite:
+	.byte 0
+	.byte tile_attack_blue
+	.byte tile_field_fire   ;ADDED
+	.byte tile_attack_blue
+[...]
+```
+
+***
+## Ctrl+V turns music on and off during play, if Mockingboard was activated in pre-game Options menu.
+
+### Goal
+The 'V' key only turns sound effects on and off. If music has been activated, there should be a way to turn it off during game play, as the C64 retail edition can do.
+
+### Analysis
+Just before setting the PSG (Programmable Sound Generator) volume register, we can 'AND' the accumulator with a simple mask of $00 or $ff. The new keybind can easily toggle that mask with EOR.
+
+In the keyboard command handler, add a test for Ctrl+V. Refactor the 'cmd_volume' handler so we don't have to duplicate the code to print "ON" or "OFF".
+
+### Implementation
+Add the mask in the Mockingboard driver:
+```
+src/patchedgame/program/MBSM.s
+
+	.segment "PRG_2"
+[...]
+mb_num_channels:
+	.byte 0
+;ADD
+music_mute:
+	.byte $ff   ;default ON
+
+
+	.segment "MAIN"
+[...]
+@set_level:
+	ldy chan_level_reg,x
+	lda chan_level + 1,x
+-->	and music_mute
+	sta (next_values),y
+```
+
+Add the keybind and accompanying handler:
+
+```
+src/patchedgame/program/ULT4.s
+
+:	cmp #char_right_arrow
+	bne :+
+	jmp cmd_direction_right
+
+:	cmp #char_ctrl_V   ;ADDED
+	bne :+             ;ADDED
+	jmp cmd_music      ;ADDED
+
+:	cmp #char_ctrl_S
+	bne check_cmd_alpha
+
+cmd_volume:
+	jsr j_primm
+	.byte "Volume ", 0
+	lda sfx_volume
+	eor #$ff          ;CHANGED
+	sta sfx_volume    ;CHANGED
+	beq print_off
+print_on:
+;	lda #volume_on    ;REMOVED
+;	sta sfx_volume    ;REMOVED
+	jsr j_primm
+	.byte "ON", $8d
+	.byte 0
+	jmp cmd_done
+print_off:
+;	lda #volume_off   ;REMOVED
+;	sta sfx_volume    ;REMOVED
+	jsr j_primm
+	.byte "OFF", $8d
+	.byte 0
+	jmp cmd_done
+
+;ADDED
+cmd_music:
+	jsr j_primm
+	.byte "Music ", 0
+	lda music_mute
+	eor #$ff
+	sta music_mute
+	bpl print_off
+	bmi print_on
+```
+
+Note the use of BPL/BMI in the new handler, rather than BEQ/BNE. This allows the printed response to sensibly toggle back and forth even if the music driver is not loaded and the memory address for `music_mute` is uninitialized.
+
+
+***
+# Space Optimizations
+
+On the Commodore 64, no DOS needs to be resident in memory so there was enough unused memory to place all trainer routines together. On Apple II, the largest connected region I could find was about 2 pages at the end of the area reserved for music data, unused because no actual tunes are that large.
+
+I chose the two largest trainers to fit in the unused music region. The rest needed to be injected directly at the code sites that were patched in-place on C64. While this does marginally reduce their size, not needing setup and cleanup code in many cases, there just wasn't enough memory in the main area to fit them all.
+
+Fortunately, there were several opportunities for code reduction in both ULT4 and SUBS to make enough room. This section documents those optimizations. None of them are intended to change behavior; they all behave identically but with fewer bytes.
+
+[Details to be posted later.]
+
+***
+# Discarded Changes
+
+***
+## Auto-resurrect the main player
+
+### Symptom
+If you ask Lord British for health, and your main player (first slot) is dead, Lord British does not resurrect you. Yet there is code to suggest he should.
+
+### Analysis
+It is unclear whether this code was deliberately abandoned or accidentally neglected. Either way, it is dormant and impossible to reach.
+```
+src/patchedgame/britannia/LORD.s
+
+$8810: A9 01               LDA #$01
+$8812: 85 D4               STA curr_player
+$8814: 20 2D 08            JSR j_get_stats_ptr
+$8817: A0 45               LDY #$45     ;BUG: should be #$12
+$8819: B1 FE               LDA (ptr1),Y
+$881B: C9 C4               CMP #status_Dead
+$881D: D0 3C               BNE @alive
+$881F: A9 C7               LDA #status_Good
+$8821: 91 FE               STA (ptr1),Y
+$8823: 20 30 08            JSR j_printname
+$8826: 20 21 08            JSR j_primm
+$8829: D4 C8 CF D5 [...]   .BYTE "THOU SHALT LIVE AGAIN!"
+```
+The index value $45 makes no sense. It points to the 6th letter of the player name in the 3rd slot. It should instead be $12 to point to the health status of player 1. Imagination fails me to understand how $45 ended up there.
+
+This code is unreachable without cheating because the name of player 3 can never coincidentally have a 'D' as the 6th letter. None of the recruitable characters have a 'D' there. The only name you have arbitrary control over is slot 1, and the game prohibits reordering to move that player out of that slot. If however you were to use a saved game editor and put a "RICARDO" in slot 3, asking Lord British for HEALING would change his name to "RICARGO" and display the above message using the player name from slot 1, without actually resurrecting anyone.
+
+I'm inclined to believe this feature was deliberately abandoned. There is evidence of other abandoned or unfinished messages in the code, such as the unused "GO AWAY!" response when talking with a hostile or reluctant NPC. Since resurrection can be purchased at any healer for a reasonable price that can be earned with roughly six combat victories, it doesn't seem necessary to re-balance the game by reviving or repairing this feature.
+
+### Fix
+Declined. Left as is.
+
+***
+## Enforce limit on character-class foes
+
+### Symptom
+There is a flaw in some dormant code that attempts to enforce a limit on the number of foes that will appear in the combat arena. This was discovered while studying the code for symbolication.
+
+### Analysis
+There are two sections of code that calculate the number of foes: one is general-purpose, the other is specific to townes (but not inns).
+
+The general code has logic specific to NPC-type foes. There is a flaw lurking in this logic, but the entire code block is dormant and unreachable in practice because the game rules of Ultima IV have been designed such that character-class types are only encountered in townes. They are never spawned as wandering encounters in the world, dungeon, nor inn.
+
+Here is where the decision is made whether to use the general 'set_foe_count' or the specific 'towne_arena' routine:
+```
+initialize_arena:
+$707C: A5 0B               LDA game_mode
+$707E: C9 82               CMP #mode_combat_inn
+$7080: F0 06               BEQ +
+$7082: 85 E8               STA game_mode_pre_combat
+$7084: A9 80               LDA #mode_combat_wandering
+$7086: 85 0B               STA game_mode
+$7088: A5 E8       +       LDA game_mode_pre_combat
+$708A: C9 02               CMP #mode_towne
+$708C: D0 1A               BNE set_foe_count     ;Not towne?  set_foe_count.
+$708E: A5 0B               LDA game_mode
+$7090: C9 82               CMP #mode_combat_inn
+$7092: F0 14               BEQ set_foe_count     ;Inn combat?  set_foe_count.
+@towne_arena:
+$7094: A5 C0               LDA foe_type_encountered
+$7096: C9 50               CMP #tile_guard
+$7098: F0 05               BEQ @maximize_foes
+$709A: A9 00               LDA #$00     ;# max index 0 = just one foe
+$709C: 4C C2 70            JMP clamp_foe_count
+```
+
+The dormant code is from $70AC to $70B2:
+```
+set_foe_count:
+$70A8: A5 E6               LDA foe_type_combat
+$70AA: 30 07               BMI @lookup_max_foes  ;ALWAYS branches. No foe types < $80 ever reach 'set_foe_count'.
+$70AC: 20 4E 08            JSR j_rand
+$70AF: 29 07               AND #$07              ;1-8 character foes
+$70B1: D0 0F               BNE clamp_foe_count   ;FLAW: should branch unconditionally!
+@lookup_max_foes:
+$70B3: 20 86 7E            JSR foe_index_from_tile
+$70B6: AA                  TAX 
+$70B7: BD 39 7E            LDA foe_max_count,X   ; <-- table size $24, PIRATE through BALRON
+$70BA: 20 EE 7E            JSR rand_modulo
+$70BD: 18                  CLC 
+$70BE: 7D 39 7E            ADC foe_max_count,X
+$70C1: 4A                  LSR 
+clamp_foe_count:
+$70C2: 85 EA               STA zp_cur_foe_index
+$70C4: 8D 5D 7E            STA foe_count
+$70C7: 4A                  LSR          ;Must be less than 2x party size
+$70C8: C5 0F               CMP party_size
+$70CA: 90 09               BCC @choose_foe_slot
+$70CC: A5 0F               LDA party_size
+$70CE: 0A                  ASL 
+$70CF: 20 EE 7E            JSR rand_modulo
+$70D2: 4C C2 70            JMP clamp_foe_count
+```
+
+The latent flaw would occur if the random number is $00. That should really mean "one foe". (The 'choose_foe_slot' routine loops until `foe_count < 0`). Instead, it skips the branch and looks up a max count for foe type $00.
+
+The 'foe_index_from_tile' routine converts a tile type into a table index. Monsters (type $80 and above) are assigned the first $24 values, followed by $10 more for the NPC types. That's fine for the 'foe_power_table' which has $34 entries, but the 'foe_max_count' table only has $24. It was not written to expect any NPC lookups. The value fetched for type $00 will be the next byte after the end of the table ... which happens to be the location 'foe_count' is stored! The end result is fairly benign, it won't break anything in the game, but it does lead to occasionally inconsistent behavior. Or it would, if it weren't dormant.
+
+### Fix
+I decided to leave it alone since I can't really test it. If someone were to use this game engine to create a new experience with different game data, you'll probably want to patch that "BNE clamp_foe_count" to be "BPL clamp_foe_count" instead.
