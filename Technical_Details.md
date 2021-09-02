@@ -54,6 +54,7 @@ OVERVIEW OF CHANGES
 - (M) Thevel behaves as a regular "Joe", his valuable hints are inaccessible.
 - (M) Shrines never give the 2- and 3-cycle hints.
 - (M) Gate guards at Serpent's Hold behave as if they were Baron Sentri.
+- (M) Attacking chests dropped by townespeople is no longer possible.
 - (G) Cannot talk to the healer in Serpent's Hold castle.
 - (G) Enemy strength for non-monsters was calculated wrong.
 - (G) NPC questions worded as humility tests were not flagged to affect virtue.
@@ -98,6 +99,7 @@ OVERVIEW OF CHANGES
 ### Discarded Changes
 - (G) Auto-resurrect the main player.
 - (G) Enforce limit on character-class foes
+- (G) Steed can be attacked in towne.
 
 
 ***
@@ -748,6 +750,35 @@ patches/towne/MAPD.prg.patch
 offset(04fe) match(01 01) replace(02 02)
 ```
 (See note up top about [patching binary data](#patching-binary-data))
+
+***
+## Attacking chests dropped by townespeople is no longer possible.
+
+### Symptom
+When you defeat an NPC in combat within a towne, they may leave behind a chest. In the retail edition, this chest can be attacked and the player will enter combat against it as a "phantom".
+
+### Analysis
+The entire object table is available for NPCs within a towne. The "loot drop" is implemented by re-using the object slot of a defeated NPC for a chest tile. This has the unintended side effect of making the chest behave as an immobile NPC, including support for engaging in combat with it.
+
+### Fix
+Add a case for chests to the "not attackable" exemption check, alongside whirlpools and twisters.
+```
+src/patchedgame/program/ULT4.s
+
+cmd_attack:
+[...]
+:	jsr get_mob_at_temp_xy
+	bpl :+
+[...]
+:	stx zp_index1
+	lda object_tile_type,x
+	cmp #tile_chest     ; ADDED
+	beq @nothing_there  ; ADDED
+	cmp #tile_whirlpool
+	beq @nothing_there
+	cmp #tile_twister
+	beq @nothing_there
+```
 
 ***
 ## Cannot talk to the healer in Serpent's Hold castle.
@@ -2986,3 +3017,15 @@ The 'foe_index_from_tile' routine converts a tile type into a table index. Monst
 
 ### Fix
 I decided to leave it alone since I can't really test it. If someone were to use this game engine to create a new experience with different game data, you'll probably want to patch that "BNE clamp_foe_count" to be "BPL clamp_foe_count" instead.
+
+***
+## Steed can be attacked in towne.
+
+### Symptom
+If you dismount in a towne from a horse you are riding, you can attack it and enter combat.
+
+### Analysis
+This seems unintentional, as you cannot do the same on the world map. Like the error of attackable chests, it's an artifact that all object slots are treated as NPCs in a towne, and a dismounted horse uses one of those slots.
+
+### Fix
+We could add a case for horses to the "not attackable" exemption check, alongside whirlpools and twisters. Howeve, it sort of makes sense that a horse - as a creature - could be attacked. So I left it alone.
