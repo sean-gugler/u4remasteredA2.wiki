@@ -1,5 +1,7 @@
 WARNING: Parts of this file contain gameplay SPOILERS!
 
+NOTE: I've chosen to style "Mockingboard" without a capital "B"—even though several other writers style it as "MockingBoard"—because that is how it is styled on a [disk label](https://archive.org/download/sweet-micro-systems-mockingboard-presents-holiday-music/Diskette%20Label.jpeg) published in 1984 by Sweet Micro Systems themselves, creators of the Mockingboard.
+
 Patching code in source vs. binary
 ----------
 Many of the patches seen here were initially made years ago to the binary program itself, first in MagerValp's "Gold" edition and later in his "Remastered" edition. These patches had to be very careful not to add or remove bytes, as that would cause problems with Jump and Branch instructions elsewhere in the program.
@@ -54,7 +56,8 @@ OVERVIEW OF CHANGES
 - (M) Thevel behaves as a regular "Joe", his valuable hints are inaccessible.
 - (M) Shrines never give the 2- and 3-cycle hints.
 - (M) Gate guards at Serpent's Hold behave as if they were Baron Sentri.
-- (M) Attacking chests dropped by townespeople is no longer possible.
+- (M) Chests dropped by townespeople can be attacked.
+- (G) Chests dropped by townespeople can be talked to.
 - (G) Cannot talk to the healer in Serpent's Hold castle.
 - (G) Enemy strength for non-monsters was calculated wrong.
 - (G) NPC questions worded as humility tests were not flagged to affect virtue.
@@ -69,6 +72,7 @@ OVERVIEW OF CHANGES
 - (G) Mockingboard activation menu disables second card if first one is invalid.
 - (G) New music doesn't fully initialize every channel.
 - (G) Demo music silently overruns table until Mockingboard is activated.
+- (G) Dismounting horse in certain townes causes a random NPC to vanish.
 
 ### Cosmetic Mistakes
 - (M) Combat animations are erratic for certain types of foe.
@@ -92,13 +96,15 @@ OVERVIEW OF CHANGES
 - (G) Gender question did not support non-binary; add a neutral symbol.
 - (G) Campfire behaves more sensibly in combat.
 - (G) Ctrl+V turns music on and off during play, if Mockingboard was activated in pre-game Options menu.
+- (G) Support IIgs with Mockingboard cards.
+- (G) Support slotted Mockingboard model 4C on Apple //c
 
 ### Space Optimizations
 - (pending documentation)
 
 ### Discarded Changes
 - (G) Auto-resurrect the main player.
-- (G) Enforce limit on character-class foes
+- (G) Enforce limit on character-class foes.
 - (G) Steed can be attacked in towne.
 
 
@@ -752,10 +758,10 @@ offset(04fe) match(01 01) replace(02 02)
 (See note up top about [patching binary data](#patching-binary-data))
 
 ***
-## Attacking chests dropped by townespeople is no longer possible.
+## Chests dropped by townespeople can be attacked.
 
 ### Symptom
-When you defeat an NPC in combat within a towne, they may leave behind a chest. In the retail edition, this chest can be attacked and the player will enter combat against it as a "phantom".
+When you defeat an NPC in combat within a towne, they may leave behind a chest. This chest can be attacked and the player will enter combat against it as a "phantom".
 
 ### Analysis
 The entire object table is available for NPCs within a towne. The "loot drop" is implemented by re-using the object slot of a defeated NPC for a chest tile. This has the unintended side effect of making the chest behave as an immobile NPC, including support for engaging in combat with it.
@@ -779,6 +785,34 @@ cmd_attack:
 	cmp #tile_twister
 	beq @nothing_there
 ```
+
+***
+## Chests dropped by townespeople can be talked to.
+
+### Symptom
+When you defeat an NPC in combat within a towne, they may leave behind a chest. If the player attempts to talk to this chest, it will respond as if it were the NPC that dropped it.
+
+### Analysis
+The "loot drop" is implemented by re-using the object slot of a defeated NPC for a chest tile. The tile type value is changed to chest, but the dialogue type is unchanged. The "cmd_talk" routine looks in the object table for a non-zero tile type, at the target location, with a non-zero dialogue value. Thus, a chest at the location of a former NPC looks exactly like the NPC as far as "talk" is concerned.
+
+### Fix
+Clear the dialogue table value to 0 when spawning a chest as dropped loot.
+
+```
+@drop_loot:
+	jsr get_free_object_slot
+	lda pre_combat_x
+	sta object_xpos,x
+	lda pre_combat_y
+	sta object_ypos,x
+	lda #tile_chest
+	sta object_tile_type,x
+	sta object_tile_sprite,x
+	lda #$00              ; ADDED
+	sta npc_dialogue,x    ; ADDED
+	jmp combat_over
+```
+
 
 ***
 ## Cannot talk to the healer in Serpent's Hold castle.
@@ -1391,6 +1425,118 @@ $6AB7: CD 85 6A            CMP music_bank
 $6ABA: D0 F5               BNE @next
 @get_tune_number:
 ```
+
+***
+## Dismounting horse in certain townes causes a random NPC to vanish.
+
+### Symptom
+If you enter Paws or Vesper on a horse, dismounting while in towne will cause one random NPC to vanish. They will not reappear until you exit and re-enter the towne.
+
+The same thing will happen in Jhelom, Minoc, or Magincia, if you haven't yet recruited the eligible resident.
+
+### Analysis
+The dismount routine looks for an empty slot in the object table to remember the horse. It only checks slots $08-$1F because the first eight slots are reserved for mobs on the world map.
+
+```
+@find_empty_slot:
+	ldx #$1f	;object_max
+@next:
+	lda object_tile_type,x
+	beq @exit_transport
+	dex
+	cpx #$08	;object_inanimate_first
+	bcs @next
+@random_slot:
+	jsr j_rand
+	and #$0f
+	ora #$10	;overwrite random slot 10-1F
+	tax
+@exit_transport:
+[...]
+```
+
+On the towne map though, the entire object table should be checked. There are no reserved slots; all 32 are equally available for NPCs and chests; they should also be available for horses.
+
+This means the do_board routine must also be patched to check every slot for a horse. This is harmless in the world and now necessary in townes.
+
+```
+do_board:
+	sta zp_transport
+	ldx #$1f	;object_max
+@next:
+	lda object_tile_type,x
+	and #animation_mask
+	cmp zp_transport
+	bne @skip
+	lda object_xpos,x
+	cmp player_xpos
+	bne @skip
+	lda object_ypos,x
+	cmp player_ypos
+	beq @remove_from_map
+@skip:
+	dex
+	cpx #$08	;object_inanimate_first
+	bcs @next
+	bcc @done
+@remove_from_map:
+	lda #$00
+	sta object_tile_type,x
+	sta object_tile_sprite,x
+@done:
+	lda tile_under_player
+	sta player_transport
+	rts
+```
+
+### Fix
+Replace the @find_empty_slot loop to count up to the max slot, starting from slot 0 or 8 depending on the current location being towne or world.
+
+```
+@find_empty_slot:
+	ldx #$00
+	lda current_location
+	bne @next	;$00 == loc_world
+	ldx #$08	;object_inanimate_first
+@next:
+	lda object_tile_type,x
+	beq @exit_transport
+	inx
+	cpx #$20	;object_last
+	bcc @next
+@random_slot:
+[...]
+```
+
+Change the do_board loop to always check every slot. To save a few bytes, X is pre-decremented and checked for -1, eliminating the @skip section.
+
+```
+do_board:
+	sta zp_transport
+	ldx #$20	;object_last  CHANGED
+@next:
+	dex			; ADDED
+	bmi @done	; ADDED
+	lda object_tile_type,x
+	and #animation_mask
+	cmp zp_transport
+	bne @next	; CHANGED
+	lda object_xpos,x
+	cmp player_xpos
+	bne @next	; CHANGED
+	lda object_ypos,x
+	cmp player_ypos
+	bne @next	; CHANGED
+@remove_from_map:
+	lda #$00
+	sta object_tile_type,x
+	sta object_tile_sprite,x
+@done:
+	lda tile_under_player
+	sta player_transport
+	rts
+```
+
 
 ***
 # COSMETIC MISTAKES
@@ -2901,6 +3047,408 @@ cmd_music:
 
 Note the use of BPL/BMI in the new handler, rather than BEQ/BNE. This allows the printed response to sensibly toggle back and forth even if the music driver is not loaded and the memory address for `music_mute` is uninitialized.
 
+***
+## Support IIgs with Mockingboard cards.
+
+### Goal
+When running on an Apple IIgs with a Mockingboard-compatible card installed, the game will hang upon attempting to Activate Mockingboard in the intro menu.
+
+### Analysis
+There exists a patch by Jeff Hurlburt (rubywand) from 1999 that lets the game work properly in this situation. Analysis of this patch should let us extract the vital code needed for direct integration with the Ultima IV Remastered source code.
+
+#### 1. Download the patch file [U4MBonGSv22.SHK](http://mirrors.apple2.org.za/ground.icaen.uiowa.edu/upl1999/Feb99/U4MBonGSv22.SHK)
+
+This is a Shrink-It compressed archive (a predecessor of .zip). Excerpt of the README within:
+
+> version 2.2, 1997-1999
+>
+> ArchiveName: U4MBonGSv22.shk
+>
+> by Jeff Hurlburt
+>
+> This collection of files is named "U4MBonGS". It lets you play Ultima IV with Mockingboard music on a IIgs equipped with one or two Mockingboards.
+
+#### 2. Extract the files from U4MBonGSv22.SHK
+
+On Windows, [CiderPress](https://github.com/fadden/ciderpress/) is capable of doing the extraction. In the "Extract..." dialog, use the "Configure for easy access in Windows" button.
+
+```
+"U4MB.INST.SDK" 08-Feb-99 01:42
+"U4DD.SDK"      07-Feb-99 23:51
+```
+
+Excerpt from the README file inside U4MB.INST:
+
+> When you unpack U4MBonGSv22.shk you will get two .SDK files: U4MB.INST.SDK and U4DD.SDK. These are shrinked 5.25" disks which must be uncompressed to 5.25" disks using 8-bit ShrinkIt.
+>
+> U4MB.INST is the "Install Disk". It is the one with all of the U4MBonGS files. It boots a DOS 3.3-compatible DOS and starts a program selector.
+>
+> U4DD is an 'empty' disk initialized via David-DOS. It expects the Hello program to be named "U4SETUP". David-DOS does not include an INIT command. The U4DD diskette can be copied to another diskette using Disk.Muncher (included on U4MB.INST).
+
+We can disregard U4DD for our purposes. Jeff's patcher uses it as a template for creating a replacement Ultima IV boot disk.
+
+#### 3. Extract the files from U4MB.INST.SDK
+
+CiderPress is also capable of extracting contents directly from this file. As before, use the "Configure for easy access in Windows" button. (I've re-ordered the file list here to flow with the descriptions that follow.)
+
+```
+"U4SETUP"           "BAS"
+"HELLO"             "BAS"
+"DISK.MUNCHER.ST"   "BAS"
+"DISK.MUNCHER"      "BIN"
+"U4COPIER"          "BAS"
+"IOB.OBJ0"          "BIN"
+"U4PATCHER.START"   "BAS"
+"U4PATCHER.MAIN"    "BAS"
+"U4SETUP.ST"        "BAS"
+"DISPTEXT.RM"       "BAS"
+"README.TXT"        "TXT"
+```
+
+Of these files, only **U4SETUP** is of interest for reconstructing this patch. It has everything we need. In fact, the bare minimum steps to run Ultima IV with Mockingboard support without even modifying any disks are to boot this disk, run U4SETUP, and choose "JOURNEY ON", which will prompt you to insert your original Ultima IV disks and launch the game.
+
+The rest of the files are for creating your own pre-configured Ultima IV boot disk. I'll briefly explain them, for anyone curious.
+
+HELLO is the BASIC program that automatically runs upon booting this disk image. These lines of the program define the selection menu shown to the user:
+```
+ 1010  DATA "DISK.MUNCHER.ST, STEP ZERO"
+ 1020  DATA "U4COPIER,        STEP ONE"
+ 1030  DATA "U4PATCHER.START, STEP TWO"
+ 1040  DATA "U4SETUP.ST,      STEP THREE"
+ 1050  DATA "DISPTEXT.RM,     READ README"
+ 1060  DATA "U4SETUP"
+```
+
+The "ST" and "START" files print instructional text before launching their respective programs.
+
+In step zero, use DISK.MUNCHER to:
+
+> Copy U4DD to another disk. Label the new disk "New U4 Boot/ Side A: Program Disk".
+
+In step one,
+
+> follow prompts to copy the protected Ultima IV's Side A: Program Disk to the New U4 Boot disk.
+
+U4COPIER uses IOB.OBJ0 to access the protected DOS 3.3 files on the original disk.
+
+In step two, U4PATCHER.MAIN alters the copied U4 files to no longer require the protection scheme.
+
+In step three, change the defaults in the U4SETUP menu to your Mockingboard slot numbers. Then it saves itself as the auto-run file on your new boot disk.
+
+#### 4. Study the patch code in U4SETUP
+
+The README describes it as follows:
+
+> Most of this is done using CALLs to machine code routines POKEd-in starting at $0300. The main routine for connecting MB sound does Toolbox calls which turn OFF recognition of ADB interrupts and set the address of the interrupt handler to the address Ultima IV uses for dealing with MockingBoard music interrupts.
+>
+> Another routine modifies the Slot Register to, basically, set MB Slot(s) you select to "Your Card". Ultima IV also requires setting the IRQ interrupt address at $03FE, $03FF, accomplished here by a couple of BASIC POKEs.
+>
+> Speed and Border Color are modified via CALLs to short routines which do Read-Modify-Writes to the Speed and Border Color registers. Screen Background and Text colors are modified via POKEs to the Screen Color Register.
+
+Most of the BASIC program is user interface code for friendly operation. The important parts that patch Ultima IV as described are these:
+
+Install some machine code routines at $0300-$033F
+```
+ 110  FOR A = 768 TO 831: READ Z: POKE A,Z: NEXT A
+
+ 1000  DATA 24,251,194,48,244,11,0,162,3,35,34,0,0,225,
+ 244,4,0,244,0,0,244,0,5,162,3,16,34,0,0,225,56,251,
+ 226,48,96,173,54,192,41,127,141,54,192,96,173,45,192,5,
+ 253,141,45,192,96,173,52,192,41,240,5,253,141,52,192,96
+```
+
+Set colors for main text area as BLACK (0) on WHITE (F), 15 == $0F
+```
+ 110  C = 49186
+ 3  POKE C,15: GOSUB 58
+```
+
+Set border color:  $00FD = color, JSR set_border_color ($0335)
+```
+ 58  POKE 253,P(5): CALL 821: RETURN 
+```
+
+Optional menu configuration to override IIgs Control Panel speed setting:  JSR set_speed_normal ($0323)
+```
+ 960  IF  NOT P(2) THEN  CALL 803
+```
+
+Set interrupt vector ($03FE) to Ultima IV sound driver's IRQ handler ($0500)
+```
+ 965  POKE 1022,0: POKE 1023,5
+```
+
+Set IIgs native interrupts appropriately for U4:  JSR set_iigs_interrupt
+```
+ 965  CALL 768
+```
+
+Enable external slot for each Mockingboard installed: $00FD = 2 ^ slot, JSR enable_slot
+```
+ 965                POKE 253,2 ^ P(4): CALL 812
+ 965  IF P(8) THEN  POKE 253,2 ^ P(8): CALL 812
+```
+
+#### 5. Reconstruct disassembly of the binary patch code
+
+Here is a symbolicated listing of the patch routines. NOTE that this is 65816 assembly (IIgs CPU), a superset of 6502 (II+ CPU). Toolbox commands and their arguments are documented in [Apple IIGS Toolbox Reference Volume 1](https://archive.org/details/AppleIIGSToolboxReferenceVolume1/).
+
+```
+set_iigs_interrupt:
+
+; 65816 processor flags:
+;   e = 6502 emulation
+;   m = bit width of direct memory + accumulator register
+;   x = bit width of index registers
+
+; Standard prologue: set cpu mode native, 16-bit
+$0300: 18           clc             ;clear flag c
+$0301: FB           xce             ;eXchange c and e flags
+$0302: C2 30        rep #%00110000  ;clear flags m,x (REset P)
+
+; Disable interrupts from ADB (Apple Desktop Bus)
+$0304: F4 0B 00     pea $000b       ;arg1: adbDisable
+$0307: A2 03 23     ldx ##$2303     ;cmd:  IntSource
+$030A: 22 00 00 E1  jsl $e10000     ;Toolbox Dispatcher
+
+; Set IIGS Interrupt Manager Vector to U4 mb_irq_handler
+$030E: F4 04 00     pea $0004       ;arg1: Interrupt Manager
+$0311: F4 00 00     pea $0000       ;arg2: pushlong ##mb_irq_handler
+$0314: F4 00 05     pea $0500
+$0317: A2 03 23     ldx ##$1003     ;cmd:  SetVector
+$031A: 22 00 00 E1  jsl $e10000     ;Toolbox Dispatcher
+
+; Standard epilogue: set cpu mode emulator, 8-bit
+$031E: 38           sec             ;set flag c
+$031F: FB           xce             ;eXchange c and e flags
+$0320: E2 30        sep #%00110000  ;set flags m,x (SEt P)
+
+$0322: 60           rts 
+
+
+set_speed_normal:
+$0323: AD 36 C0     LDA CYAREG
+$0326: 29 7F        AND #$7F        ;clear bit 7
+$0328: 8D 36 C0     STA CYAREG
+$032B: 60           RTS 
+
+enable_slot:
+$032C: AD 2D C0     LDA SLTROMSEL
+$032F: 05 FD        ORA basic_input ;set selected bit
+$0331: 8D 2D C0     STA SLTROMSEL
+$0334: 60           RTS 
+
+set_border_color:
+$0335: AD 34 C0     LDA CLOCKCTL
+$0338: 29 F0        AND #$F0
+$033A: 05 FD        ORA basic_input ;set low 4 bits
+$033C: 8D 34 C0     STA CLOCKCTL
+$033F: 60           RTS 
+```
+
+#### 6. Auto-detect machine model
+
+If possible, I'd rather not require the player to manually activate these routines. Ideally the program itself should automatically detect if they are needed.
+
+Luckily an automatic machine identification routine was published in [Apple II Miscellaneous Technical Note #2](https://prodos8.com/docs/technote/misc02/). Most of that routine is unnecessary for Ultima IV since we may assume the presence of DOS 3.3 and 64 KB RAM as required for the game to run at all.
+
+Ultima IV already includes some code to identify the //c model in a manner completely consistent with the published Technical Note, by checking ROM for 2 signature bytes. It does this to exclude the //c from sound driver activation since that model could not possibly have a slotted Mockingboard installed in its day. (I've made a separate patch to support newer products such as the Mockingboard 4C, documented elsewhere.)
+
+```
+@activate_mockingboard
+$6887: A9 00        LDA #music_off
+$6889: 20 74 6A     JSR load_music
+$688C: AD 81 C0     LDA hw_ROMIN
+$688F: AD B3 FB     LDA rom_signature
+$6892: AE C0 FB     LDX rom_ZIDBYTE
+$6895: 2C 8B C0     BIT hw_LCBANK1
+$6898: 2C 8B C0     BIT hw_LCBANK1
+$689B: C9 06        CMP #$06        ;Apple //e or greater
+$689D: D0 04        BNE :+
+$689F: E0 00        CPX #$00        ;Apple //c
+$68A1: F0 91        BEQ @get_input  ;abort back to menu
+$68A3: + [...]
+
+$FBB3 = $38  Apple II
+$FBB3 = $EA  Apple II+ or Apple ///
+$FBB3 = $06  Apple //e or greater
+$FBC0 = $E0  Apple //e
+$FBC0 = $00  Apple //c
+```
+
+The only new piece we need from the Technical Note routine is a single ROM call to a subroutine that reliably distinguishes IIgs from other models, even when its emulation mode of older models is active.
+```
+SEC
+JSR $FE1F
+
+;IIgs will clear the carry flag.
+;Other models leave it set.
+```
+
+That routine can be called again in 16-bit mode to learn more about the specific IIgs, but that's overkill for our purpose so we needn't bother.
+
+
+### Implementation
+
+First, relocate the hardware model detection routine from `activate_mockingboard` to early startup in INIT. We can store the detection results in a zero-page address reserved for game state, since we'll be done with it before the game loads PRTY and starts using that address. I've chosen result values that make it simple to branch for the two models we care about: //c (Z flag) and IIgs (N flag).
+
+```
+src/patchedgame/program/INIT.s
+
+zp_hw_model     = $06
+
+hw_model_ii     = $01
+hw_model_iic    = $00
+hw_model_iigs   = $81
+
+hw_ROMIN        = $c081
+rom_signature   = $fbb3
+rom_ZIDBYTE     = $fbc0
+rom_IIgs_ID     = $fe1f
+
+detect_hw_model:
+	lda #$00
+	bit hw_ROMIN
+
+	ldx rom_signature
+	cpx #$06     ;Apple //e or greater
+	bne @support_mb
+
+	ldx rom_ZIDBYTE
+	beq @done    ;Apple //c
+
+	sec
+	jsr rom_IIgs_ID
+	bcs @support_mb
+	lda #$80     ;Apple IIgs
+
+@support_mb:
+	ora #$01
+@done:
+	sta zp_hw_model
+	rts
+```
+
+Next, add a call to this detection as the very first thing the program does. While we're here, also set the IIgs colors to white-on-black with black border, matching the non-IIgs experience.
+
+```
+src/patchedgame/program/INIT.s
+
+hw_TBCOLOR    = $c022
+hw_CLOCKCTL   = $c034
+
+	.segment "MAIN"
+
+	jsr detect_hw_model ; ADDED
+	bpl @title          ; ADDED
+	jsr set_iigs_color  ; ADDED
+@title:                 ; ADDED
+	jsr rom_HOME
+[...]
+
+set_iigs_color:
+	lda #$f0	; white on black
+	sta hw_TBCOLOR
+
+	lda hw_CLOCKCTL
+	and #CLOCKCTL_border_color_mask
+	ora #$00	; black
+	sta hw_CLOCKCTL
+
+	rts
+```
+
+Finally, add a call in the Mockingboard activation routine to set up the IIgs.
+
+```
+src/patchedgame/program/BOOT.s
+
+@activate_mockingboard:
+	lda #music_off
+	jsr load_music
+;REPLACEMENT BEGIN
+	lda zp_hw_model
+	beq @get_input   ;Apple //c has no Mockingboard, abort menu
+	bmi :+
+	lda #opcode_RTS  ;if not a IIgs, disable init subroutine
+	sta init_mb_iigs
+;REPLACEMENT END
+:	lda #$00
+[...]
+
+load_sound_drivers:
+	jsr j_primm_cout
+	.byte $84,"BLOAD MBSM,A$F000", $8d
+	.byte $84,"BLOAD MBSI,A$8000", $8d
+	.byte 0
+	jsr j_mbsi
+	bcc @skip
+	jsr init_mb_iigs ; <-- ADDED, immediately after driver is loaded and activated
+	lda #opcode_JMP
+	sta music_ctl
+[...]
+```
+
+The new `init_mb_iigs` routine itself does three things, in the same order as the U4MBonGSv22 patch:
+1. Set the IIgs interrupt vector ($03FE) to our `mb_irq_handler` ($0500)
+2. Run the `set_iigs_interrupt` routine, pasted verbatim from U4MBonGSv22
+3. Set the bits of SLTROMSEL ($c02d) corresponding to the Mockingboard slots chosen by the player.
+
+```
+init_mb_iigs:
+	lda #<mb_irq_handler
+	sta irq_IIgs
+	lda #>mb_irq_handler
+	sta irq_IIgs + 1
+@set_iigs_interrupt:
+	[paste here exactly as shown earlier]
+@activate_slots:
+	ldx mb_1_slot
+	jsr enable_iigs_slot
+	ldx mb_2_slot
+	jsr enable_iigs_slot
+	rts
+
+enable_iigs_slot:
+	lda #$01	; convert integer to bitflag (2 ^ N)
+:	dex
+	beq @set_slot_flag
+	asl
+	bne :-
+@set_slot_flag:
+	ora hw_SLTROMSEL
+	sta hw_SLTROMSEL
+	rts
+```
+
+
+***
+## Support slotted Mockingboard model 4C on Apple //c
+
+### Goal
+On an Apple //c, choosing the "Activate Mockingboard" menu option in Ultima IV has no effect. It should work properly if a Mockingboard 4C expansion device is present.
+
+### Analysis
+Every model in the Apple II family has the same expansion slot architecture for optional hardware, except for the //c. For software compatibility it does respond to the expansion slot programming interfaces, routing each one to the appropriate built-in device (slot 1 for serial port, slot 6 for disk drive, etc.)
+
+At the time Ultima IV was published, the only Mockingboard model that worked with the //c was the Mockingboard D. This device was external and connected through the serial port. It had a unique method for control and could not be controlled with slot programming, so Ultima IV simply checked whether it was running on a //c and aborted any attempts to "Activate Mockingboard" through the menu.
+
+Since that time, hobbyist after-markets have introduced products such as Ian Kim's Mockingboard 4C and 4C+ that do allow a //c to run Mockingboard software via the traditional slot programming interface.
+
+### Implementation
+Simply disable the one line that causes the "Activate Mockingboard" menu to self-abort when //c model is detected. Let the player decide for themselves if activation is appropriate for their hardware, regardless of model.
+
+```
+src/patchedgame/program/BOOT.s
+
+@activate_mockingboard:
+[...]
+	lda zp_hw_model
+;	beq @get_input   ;Apple //c - disabling this branch supports Mockingboard 4C
+	bmi :+
+[...]
+```
+
 
 ***
 # Space Optimizations
@@ -3028,4 +3576,4 @@ If you dismount in a towne from a horse you are riding, you can attack it and en
 This seems unintentional, as you cannot do the same on the world map. Like the error of attackable chests, it's an artifact that all object slots are treated as NPCs in a towne, and a dismounted horse uses one of those slots.
 
 ### Fix
-We could add a case for horses to the "not attackable" exemption check, alongside whirlpools and twisters. Howeve, it sort of makes sense that a horse - as a creature - could be attacked. So I left it alone.
+We could add a case for horses to the "not attackable" exemption check, alongside whirlpools and twisters. However, it sort of makes sense that a horse - as a creature - could be attacked. So I left it alone.
