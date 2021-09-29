@@ -2,7 +2,9 @@
 
 Greetings, traveler! Here you will find the most bug-free edition of Ultima IV for the Apple II ever known.
 
-Download the playable disk image at https://github.com/sean-gugler/u4remasteredA2/releases/
+* Download the playable disk image at https://github.com/sean-gugler/u4remasteredA2/releases/
+
+* Browse the README and source code at https://github.com/sean-gugler/u4remasteredA2
 
 This release would not have been possible without the incredible work done by those who came before me. All credit to MagerValp and Genesis Project where due.
 
