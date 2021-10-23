@@ -74,6 +74,10 @@ OVERVIEW OF CHANGES
 - (G) New music doesn't fully initialize every channel.
 - (G) Demo music silently overruns table until Mockingboard is activated.
 - (G) Dismounting horse in certain townes causes a random NPC to vanish.
+- (E) Two ladders in dungeon "Wrong" are mis-matched.
+- (G) Dungeon "Covetous" has a room whose east exit is obstructed.
+- (G) Cooldown timer for Hawkwind's virtue reward should match timer for shrine.
+- (E) Cooldown timer for reagent searches should not reset when search finds non-reagents.
 
 ### Cosmetic Mistakes
 - (M) Combat animations are erratic for certain types of foe.
@@ -1729,6 +1733,125 @@ do_board:
 	lda tile_under_player
 	sta player_transport
 	rts
+```
+
+***
+## Two ladders in dungeon "Wrong" are mis-matched.
+
+### Symptom
+Level 3 has a ladder down that leads to a corridor of money chests. The corresponding ladder up is misaligned, located one square north of where you enter.
+
+Level 8 has a ladder up, to the east of the Altar of Love, for which there is no corresponding ladder down. It's a one-way trip.
+
+### Analysis
+It was pointed out to me that the retail DOS edition fixed both of these, by relocating the level 4 ladder and by introducing a level 7 ladder. These can be seen in the maps generated from its data files at the [Ultima Codex](https://wiki.ultimacodex.com/wiki/Wrong_(Ultima_IV)).
+
+Replicating the fix is as simple as changing the relevant bytes in the level maps of this dungeon. Byte value $10 is a ladder up, $20 is a ladder down.
+
+See the section "Some dungeon rooms lack proper entry placements" for more detail about the data layout of the dungeon maps.
+
+### Fix
+```
+patches/underworld/DNG3.prg.patch
+
+offset(00da)
+    match(f0 00 00 00 00 00 f0 10)
+  replace(f0 00 00 00 00 00 f0 40)
+
+offset(00e2)
+    match(f0 00 f0 d2 f0 00 f0 40)
+  replace(f0 00 f0 d2 f0 00 f0 10)
+
+offset(019a)
+    match(f0 00 00 f0 00 00 f0 40)
+  replace(f0 00 00 f0 20 00 f0 40)
+```
+
+***
+## Dungeon "Covetous" has a room whose east exit is obstructed.
+
+### Symptom
+In level 7 there is a secret exit in the east wall of the middle room, opened by a trigger against the west wall. However, for reasons unknown, there is a wall placed across the alcove that grants access to the eastern exit, so it cannot be reached.
+
+This is especially problematic if the room is _entered_ from the east. This can be reached if the player descends from level 6 via the up/down ladder at sextant coordinate A'F", A'B" - the one from which both orbs can be seen. If the player enters in this fashion, they can't get out the way they came in because it requires the secret trigger to open; neither can they reach the secret trigger since their way out of the alcove is blocked by this wall. They'll find themselves trapped in the room with no recourse but to commit suicide with a field spell or rebooting the game.
+
+### Analysis
+The obstruction wall was removed in the retail Commodore 64 and DOS editions of the game. It makes sense to do so for Apple II as well.
+
+See the section "Some dungeon rooms lack proper entry placements" for more detail about the data layout of the dungeon maps.
+
+### Fix
+```
+patches/underworld/DNG.bin.patch
+
+offset(4bb7)
+    match(7F 16 16 16 16 16 16 7F 16 16 7F)
+  replace(7F 16 16 16 16 16 16 16 16 16 7F)
+```
+
+***
+## Cooldown timer for Hawkwind's virtue reward should match timer for shrine.
+
+### Symptom
+Every time you talk to Hawkwind you are awarded Spirituality virtue points. Constrast with meditating at shrines, where the reward is only granted if 100 turns have passed since your previous meditation.
+
+### Analysis
+Both cooldown timers use the same memory location, `last_meditated` ($0019). However, the shrine correctly compares it against the third byte of the move counter (nnnnNNnn) to measure passage of time, whereas the Hawkwind code (SHP9) mistakenly compares it against the fourth byte (nnnnnnNN).
+
+The effect is that Hawkwind _fails_ to award points exactly 100 moves later, but otherwise _grants_ them. This is clearly the opposite of the design intent.
+
+### Fix
+One byte needs adjustment to check the correct memory location.
+```
+src/patchedgame/towne/SHP9.s
+
+$8A02: A5 1E               LDA move_counter + 2    ; was + 3  (A5 1F)
+$8A04: C5 19               CMP last_meditated
+$8A06: F0 13               BEQ @done
+$8A08: 85 19               STA last_meditated
+```
+
+***
+## Cooldown timer for reagent searches should not reset when search finds non-reagents.
+
+### Symptom
+By design, searching for Mandrake or Nightshade only succeeds if 10 turns have passed since the previously successful search.
+
+The counter is reset upon a successful search for ANY item on the Britannia world map, including quest items, not just reagents.
+
+### Analysis
+It's difficult to determine if this was a deliberate design decision or an unintended side effect. Having the counter reset in the code sequence for "YOU FIND" actually takes more bytes than if it were in both reagent sequences. In this location it has to re-load and re-mask the relevant move-counter byte. This suggests code compactness was not a consideration for this placement.
+
+It seems to me that finding a quest item should not reset the cooldown timer for reagents, since only reagents check for the timer expiration. In practice there are no quest items near enough to a reagent farm to suggest that one should deliberately interfere with the other. The only time a player might notice might be with particular series of Blink spells, or by coincidence should the move counter roll over to the same tens-place digit every hundred moves or so (this is a quirk of expediently storing only the tens digit for comparison rather than actually using a proper countdown timer).
+
+Thus, I've decided to make them independent.
+
+### Fix
+Relocate the store from `print_you_find` to both `@found` routines.
+
+```
+src/patchedgame/britannia/SEAR.s
+
+print_you_find:
+[...]
+<<< $8851: A5 1F               LDA move_counter + 3
+<<< $8853: 29 F0               AND #$F0
+<<< $8855: 85 1A               STA last_found_reagent
+
+find_mandrake:
+[...]
+$8872: A5 1F               LDA move_counter + 3
+$8874: 29 F0               AND #$F0
+$8876: C5 1A               CMP last_found_reagent
+$8878: D0 03               BNE @found
+$887A: 4C 0A 88            JMP print_nothing_here
+@found:
+  >>>: 85 1A               STA last_found_reagent
+$887D: 20 41 88            JSR print_you_find
+$8880: 20 21 08            JSR j_primm  ;b'MANDRAKE ROOT!\r\x00'
+
+find_nightshade:
+[same]
 ```
 
 
