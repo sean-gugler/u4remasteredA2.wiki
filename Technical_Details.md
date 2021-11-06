@@ -85,6 +85,8 @@ OVERVIEW OF CHANGES
 - (G) Katrina prints both excuses if virtue is too low ("Thou art not humbleexperienced enough").
 - (G) Ztats display of 3-part key is truncated if you have bell or book but not candle.
 - (G) Ankh doesn't immediately update after attacking townsfolk and losing virtues.
+- (E) Lord British says Moonglow is on the wrong island.
+- (E) The conversational response to "LOOK" has a redundant word.
 
 ### Enhancements
 - (M) Allow quit-&-save in dungeon.
@@ -660,15 +662,15 @@ Visually, this is how those placement coordinates look on the 11x11 map for play
 +---8 7---+
 ```
 
-Hythloth (DNG6) room $7 has a similar issue for East and South entry. We can use the same 3x3 positioning of players, offset to match that room's non-centered geometry.
+Hythloth (DNG6) room $7 has a similar issue for East and South entry. MagerValp chose the same 3x3 positioning of players, offset to match that room's non-centered geometry. However, an apparently authentic later pressing for Apple II used a slightly different positioning, not present in the 4am edition I've been working from. This positioning is now restored in the Remaster.
 
 Hythloth (DNG6) room $9 is missing the West entry. MagerValp chose logical placements for those in the Commodore 64 edition; I've replicated them for Apple II.
 
 ```
 T/S:offset (patched) for Hythloth
 
-6/7:50  08 08 08 09 09 09 0A 0A  02 03 01 02 03 01 03 01
-6/7:60  02 01 03 02 01 03 01 03  08 08 08 09 09 09 0A 0A 
+6/7:50  08 08 08 09 09 09 0A 0A  03 02 01 03 02 01 03 01
+6/7:60  03 02 01 03 02 01 03 01  08 08 08 09 09 09 0A 0A 
 
 6/9:70  01 01 02 03 03 03 04 01  05 04 05 05 04 06 05 03
 ```
@@ -837,6 +839,8 @@ $880F: 4C 6C 88            JMP help_early
 
 ### Fix
 All digits above the "thousands" place should also be checked for 0. The message will still repeat should the entire counter happen to overflow back to 0, but this should be exceedingly rare. Most games will typically take only 30,000 - 100,000 moves, far less than the 100,000,000 moves required to overflow.
+
+This mistake was corrected on a later pressing of the game, apparently. The "Ultima4_original.zip" contributed in 2005 by "Marvin" claims to be factory authentic, and has several fixes that are not present in the edition that 4am contributed.
 
 ```
 $8809: A5 1C               LDA move_counter        ; BUFFIX Only give early help while
@@ -1220,7 +1224,7 @@ If the turn timeout happens to occur just as the player drifts across a tile whe
 The same thing can happen if the player deliberately issues a "Pass" command while passing over such a tile. (Hold down the space bar while drifting towards a bridge to have the greatest chance of observing this.)
 
 ### Analysis
-No other wandering monster attacks are possible while the balloon is drifting. They do not take their turns at all. Being attack by bridge trolls therefore seems like a mistake.
+No other wandering monster attacks are possible while the balloon is drifting. They do not take their turns at all. Being attacked by bridge trolls therefore seems like a mistake.
 
 ### Fix
 Simply move the existing balloon check earlier in the `tile_effect` routine.
@@ -2225,6 +2229,45 @@ $4760: 20 71 85            JSR dec_virtue
 
 $4763: 20 45 08            JSR j_update_status   <-- BUGFIX
 ```
+
+
+***
+## Lord British says Moonglow is on the wrong island.
+
+### Symptom
+In conversation, part of Lord British's response to "HONESTY" mentions "MOONGLOW ON DAGGER ISLE." However, Moonglow is actually on Verity Isle, according to the printed map that came with the game.
+
+### Analysis
+This mistake was corrected on a later pressing of the game, apparently. The "Ultima4_original.zip" contributed in 2005 by "Marvin" claims to be factory authentic, and has several fixes that are not present in the edition that 4am contributed.
+
+### Fix
+Simply replace the text DAGGER with VERITY. Conviently, they're even the same length.
+
+
+***
+## The conversational response to "LOOK" has a redundant word.
+
+### Symptom
+In conversation with Calabrini in Moonglow, for example, the response to "LOOK" is:
+```
+YOU SEE A
+A TALL MAGE.
+```
+
+### Analysis
+The article "A" is printed twice. It was presumably added to most of the NPC descriptions when the creators realized "A" is not universally applicable. Sometimes "AN" or "THE" is more appropriate.
+
+The extraneous article is even more glaring with Inoo in Moonglow, for example:
+```
+YOU SEE A
+AN OLD GYPSY.
+```
+
+This mistake was corrected on a later pressing of the game, apparently. The "Ultima4_original.zip" contributed in 2005 by "Marvin" claims to be factory authentic, and has several fixes that are not present in the edition that 4am contributed.
+
+### Fix
+The official patch replaced the letter 'A' with a space. When recompiling from source, we can simply delete both 'A' and the space before it.
+
 
 ***
 # ENHANCEMENTS
