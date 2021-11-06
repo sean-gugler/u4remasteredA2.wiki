@@ -1,4 +1,4 @@
-# Identifying Editions
+# Official Retail Updates
 
 I believe there were at least 4 retail editions of Ultima IV published for the Apple II series. My reasons are documented in the "Analysis" section below. I welcome further evidence that contradicts or supplements what I've found, and will update this page accordingly.
 
@@ -17,7 +17,7 @@ You can identify the various editions by these CRC-32 hashes of your disk image 
 | FOUR_AM     | 165B2B0D | 2323F5EA | 2DBE613C | 4B0F3F9F  |
 | MARVIN      | 165B2B0D | 572E9510 | 342BBBEA | 57F5639A  |
 
-If yours isn't listed here, see the "Analysis" section below. You might have an inferior variation of the ones above. If it's truly unique, please contact me! I'd love to add it to this page.
+If yours isn't listed here, see the "Analysis" section below, where I've listed inferior variations of the ones above. If yours is truly unique, please contact me! I'd love to add it to this page.
 
 ## NEWDSK_A
 
@@ -228,8 +228,7 @@ NEW: Shamino in Skara Brae is moved one square left, allowing access to the Ankh
 ```
 OLD: Typo in Lord British conversation: A KEY OF THREE PARTS CAN GE GAINED!
 NEW: Typo in conversation is corrected: A KEY OF THREE PARTS CAN BE GAINED!
-```
-```
+
 OLD: Consistently misspelled words: ALTER, PRINCIPAL, ACCEPT, INTELEGENCE, DOUBTFULL, BRAGGARD
 NEW: Spelling corrected everywhere: ALTAR, PRINCIPLE, EXCEPT, INTELLIGENCE, DOUBTFUL, BRAGGART
 ```
@@ -434,7 +433,7 @@ Identical. No change when this retail edition was updated.
 * asimov/Ultima4_original.zip/Underworld.dsk
 
 Improvements, believed introduced by publisher:
-* Fixed player starting positions in Covetous room 11 and Hythloth room 7.
+* Fixed eastern exit in Covetous room 11 and player starting positions in Hythloth room 7.
 * Added missing down-ladder in Wrong level 7. Ascending from Altar of Love is no longer a one-way trip.
 
 
