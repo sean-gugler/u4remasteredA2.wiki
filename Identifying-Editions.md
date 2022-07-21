@@ -4,11 +4,11 @@ I believe there were at least 4 retail editions of Ultima IV published for the A
 
 ## Version naming scheme
 
-There are no official version numbers, dates, or other identifiers anywhere on the disk media. Since I must invent a labeling scheme to distinguish them, I've chosen to name them after their most prominent sources rather than use a sequential pattern. This way, any editions we might later discover may be painlessly inserted into their proper time sequence.
+There are no official version numbers, dates, or other identifiers anywhere on the disk media. Since I must invent a labeling scheme to distinguish them, I've chosen to name them after their most prominent sources rather than use a sequential pattern. This way, any editions we might later discover may be painlessly inserted into their proper time sequence without needing to renumber or rename any other labels.
 
 ## Hash IDs
 
-You can identify the various editions by these CRC-32 hashes of your disk image files.
+You can identify the various editions by these CRC-32 hashes of your disk image files. I've ordered the rows from oldest to newest.
 
 | Edition     | Program  | Towne    | Britannia| Underworld|
 |-------------|----------|----------|----------|-----------|
@@ -94,7 +94,7 @@ This is a bootable disk with a modified version of Apple DOS 3.3. All game data 
 
 Any standard 143,360 byte disk image will necessarily be altered from the original, since that format only stores sector contents and not headers. Its DOS must also deviate from retail, since it must be able to read standard headers.
 
-There could conceivably exist a perfectly preserved .nib image file but I have not found one yet.
+There could conceivably exist a perfectly preserved .nib or .woz image file but I have not found one yet.
 
 ### NEWDSK_A
 
@@ -266,12 +266,12 @@ The final sector is zeroed out.
 
 Damaged, not playable. Several sectors in the "TALK" tracks are filled with zeroes, including JULIA the Tinker. The rest of the disk is byte-wise identical to NEWDSK_A in some parts and to FOUR_AM in the rest.
 
-I believe this disk to be evidence of a unique retail pressing. Even though it comes from an unreliable set, it is the only one I've found with this exact combination of flaws and fixes. The Presto fix in particular seems extremely unlikely to have been introduced by anyone other than the publisher.
+Despite the damage, I believe the intact features on this disk constitute evidence of a unique retail pressing. Even though it comes from an unreliable set, it is the only one I've found with this exact combination of flaws and fixes. The Presto fix in particular seems extremely unlikely to have been introduced by anyone other than the publisher.
 
 **8C4EB387**
 * None.
 
-I have not found any disk with this CRC-32 hash in the wild. This is the hash I get when replacing the damaged sectors with valid data from NEWDSK_A or FOUR_AM (the missing data is the same in both those editions). I have high confidence that someday we will discover an actual retail disk with this CRC-32 hash in the wild.
+I have not found any disk with this CRC-32 hash in the wild. This is the hash I get when replacing the damaged sectors with valid data from NEWDSK_A or FOUR_AM (the missing data is the same in both those editions). I have high confidence that someday we could discover an actual retail disk with this CRC-32 hash.
 
 
 ### FOUR_AM
