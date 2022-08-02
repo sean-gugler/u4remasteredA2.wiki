@@ -107,7 +107,21 @@ OVERVIEW OF CHANGES
 - (G) Support slotted Mockingboard model 4C on Apple //c
 
 ### Space Optimizations
-- (pending documentation)
+- (G) Duplicate code to calculate distance
+- (G) Unused code to fetch tile from world cache
+- (G) Unused code for Lord British to revive dead player
+- (G) Consolidate walk routines
+- (G) Duplicate "print digit" routine
+- (G) In-line "get sign" routine
+- (G) Redundant zero check getting player number
+- (G) Consolidate incrementers for gold and experience 
+- (G) Convert terrain check from if/else-if series into table lookup
+- (G) Simplify water check result
+- (G) Redundant code in random-modulo
+- (G) Combine duplicate terrain checks
+- (G) Simplify terrain check result
+- (G) Convert attack sprite from if/else-if series into table lookup
+- (G) Math optimizations
 
 ### Discarded Changes
 - (G) Auto-resurrect the main player.
@@ -142,11 +156,11 @@ mobs_act:
 $677A: A5 0B               LDA game_mode
 
 $677C: C9 01               CMP #mode_world
-$677E: D0 03               BNE +
+$677E: D0 03               BNE :+
 $6780: 4C 92 67            JMP mobs_act_world ; <-- JMP[W], still FRAME 1
 
 $6783: C9 02       +       CMP #mode_towne
-$6785: D0 03               BNE +
+$6785: D0 03               BNE :+
 $6787: 4C E8 69            JMP mobs_act_towne ; <-- JMP[T], still FRAME 1
 [...]
 
@@ -271,7 +285,7 @@ It is correct to treat this as the tail section of a proper subroutine, rather t
 
 ```
 $4476: A5 14               LDA horse_mode
-$4478: F0 06               BEQ +   ; if not galloping, skip extra move
+$4478: F0 06               BEQ :+   ; if not galloping, skip extra move
 $447A: 20 B6 44            JSR @try_move
 $447D: 20 4B 08            JSR j_update_view
 $4480: 20 B6 44    +       JSR @try_move
@@ -562,7 +576,7 @@ There are two scripted encounter rooms in Destard and two more in Hythloth where
 Let's have a look inside the data format for dungeons.
 
 #### Dungeon Maps
-There are 8 dungeons in Ultima IV. Their maps are in files DNG0 through DNG7. Each byte within these files represents a location in the dungeon. Geometrically, each level is topologically toroidal -- more simply conceived as a grid with "wrap-around" connectivity on every edge. Since the repeat cadence for both X and Y axes is 8 units for every level in every dungeon, each level can be represented by a simple 8x8 rectangular patch of the infinitely-tiled plane.
+There are 8 dungeons in Ultima IV. Their maps are in files DNG0 through DNG7. Each byte within these files represents a location in the dungeon. Geometrically, each level is topologically toroidal—more simply conceived as a grid with "wrap-around" connectivity on every edge. Since the repeat cadence for both X and Y axes is 8 units for every level in every dungeon, each level can be represented by a simple 8x8 rectangular patch of the infinitely-tiled plane.
 
 Since there are 8 levels of size 8x8 in every dungeon, each file size is $0200 (512 = 8x8x8). In memory this gets loaded to address range $0800 - $09FF. (Note, the temporary .PRG files made when building this project will have two extra bytes at the beginning to specify the load address.)
 
@@ -597,11 +611,11 @@ $0260: 05 06 04 05 06 04 06 04 08 08 08 09 09 09 0A 0A  players entering from So
 $0270: 03 02 01 01 01 00 00 00 05 05 05 06 04 05 06 04  players entering from West
 [...]
 ```
-Each player table lists the X coordinates for each player followed by the Y coordinates. For example, if the party enters this room from the west, the 3rd character will be placed on the screen at 09,05:
+Each player table lists the X coordinates for each player followed by the Y coordinates. For example, if the party enters this room from the east, the 3rd party member will be placed on the screen at X,Y coordinate 09,05:
 ```
- 1  2  3  4  5  6  7  8  player slot
-07 08 09 09 09 0A 0A 0A  X coordinate
-05 05 05 04 06 05 04 06  Y coordinate
+        1  2  3  4  5  6  7  8  player slot
+$0250: 07 08 09 09 09 0A 0A 0A  X coordinate
+$0258: 05 05 05 04 06 05 04 06  Y coordinate
 ```
 
 The second half of the room data contains the terrain map. Map size is 11x11 = 121, so 7 of the available 128 bytes are leftover at the end,  unused. Like the monster table, values in this data are indices into the master sprite sheet. For example, $04 is grass, $16 is hexagonal floor tile, and $39 is a rocky wall.
@@ -1071,7 +1085,7 @@ GOOD     BAD
 (33) FF  (42) A8 LORD BRITISH
 ```
 
-The code routine that calculates table index from any foe type is shown here; the accumulator is used for both input and output. For visual reference of expected input values, have a look at "files/slideshow/screenshot/tiles.png". Foe type is an index into that sprite sheet. It must be divided by the number of animation sprites for that foe to be converted into a strength table index; for example, a "NIXIE" has only 2 animation variants, while an "ORC" has 4.
+The code routine that calculates table index from any foe type is shown here; the accumulator is used for both input and output. For visual reference of expected input values, have a look at the Commodore file [tiles.png](https://raw.githubusercontent.com/sean-gugler/u4remastered/master/src/tiles/tiles.png). Foe type is an index into that sprite sheet. It must be divided by the number of animation sprites for that foe to be converted into a strength table index; for example, a "NIXIE" has only 2 animation variants, while an "ORC" has 4.
 
 All non-monster types also have 2 animation frames, but the required division by 2 is absent in that code branch.
 ```
@@ -1101,8 +1115,8 @@ Fortunately a little clever math can fix this logic with a small, in-place, 2-by
 We need to insert an LSR instruction to divide by 2. If we can guarantee that the lowest bit is 0, LSR will take care of setting up the CLC condition and we can eliminate that instruction. Luckily the prior instruction is an AND, so with a small adjustment to its operand we can indeed make that guarantee.
 ```
 @not_monster:
-$7E94: 29 1F               AND #$1E   ; clear low bit to 0
-$7E96: 18                  LSR A      ; divide by 2 and also shift that 0 into the Carry flag
+$7E94: 29 [1E]             AND #$1E   ; clear low bit to 0
+$7E96: [4A]                LSR A      ; divide by 2 and also shift that 0 into the Carry flag
 $7E97: 69 24               ADC #$24   ; (TILE & $1F) / 2 + $24
 $7E99: 60                  RTS 
 ```
@@ -1422,7 +1436,7 @@ $8AD2: D3 CB D5 CC [...]   .BYTE "SKULL ALOFT..."
 ```
 (Note also the printed text here is inconsistent with the other USE modules. The Remastered edition modifies it to match.)
 
-We can exempt the skull from functioning in the abyss -- including the corridors -- while still allowing it to behave in ordinary combat the same as it does elsewhere. There is a check in the "use" routine for the underworld that can be modified from checking whether the player is in combat into checking whether the player is in the abyss. In combination with the code I wrote to handle the skull in combat, this allows the skull to behave as the player might expect in a dungeon room, instantly destroying all foes.
+We can exempt the skull from functioning in the abyss—including the corridors—while still allowing it to behave in ordinary combat the same as it does elsewhere. There is a check in the "use" routine for the underworld that can be modified from checking whether the player is in combat into checking whether the player is in the abyss. In combination with the code I wrote to handle the skull in combat, this allows the skull to behave as the player might expect in a dungeon room, instantly destroying all foes.
 
 ### Fix
 Replace 4 bytes with 6 others to change "branch if high-bit of game_mode is set" (which indicates combat and rooms) into "branch if current_location is loc_dng_abyss".
@@ -1548,7 +1562,7 @@ $80EC: 84 82               STY mb_2_slot
 No audible symptoms without a debugger. Each tune typically resets the channels at the start of its data, so the in-code initialization before starting a tune isn't critical.
 
 ### Analysis
-While studying the code for symbolication, I happened upon this loop:
+While studying and symbolicating the code, I happened upon this loop:
 
 ```
 $0420: AE F1 04            LDX mb_num_channels
@@ -1564,24 +1578,26 @@ $0430: 10 F4               BPL @next_channel
 
 The presence of both `chan_level` and `chan_level + 1` clearly indicate that this per-channel memory is two bytes wide. Inspection of other code shows that `chan_env_stage` also has a 2-byte stride per channel, interleaved with `chan_active`.
 
-While I was able to observe stale data being left in the upper half of this range, I was not able to provoke any audible misbehavior from those artifacts. They are quickly overwritten by commands from the new tune data.
+However, this code is looping in 1-byte memory strides via the X register. The "+1" store at $042C is redundant with the previous loop iteration's store at $0429. Furthermore, only the lower half of these tables are touched, and several `chan_active` entries are unwittingly cleared.
+
+While I _was_ able to observe stale data being left in the upper half of this range, I was _not_ able to provoke any audible misbehavior from those artifacts. They are quickly overwritten by commands from the new tune data.
 
 ### Fix
-While benign for the existing Ultima IV music data, we might as well fix this flaw with a few extra instructions. There is enough room in this part of memory to squeeze in a few more bytes.
+Although it is benign for the existing Ultima IV music data, we might as well fix this flaw with a few extra instructions. There is enough room in this part of memory to squeeze in 4 more bytes.
 
 ```
 $0420: AD F1 04            LDA mb_num_channels  ;<-- was LDX
-$0423: 0E                  ASL   ; doubling is easier in A than X
-$0424: AA                  TAX
-$0425: CA                  DEX 
-$0426: CA                  DEX 
+$0423: 0E                  ASL   ; BUGFIX: doubling is easier in A than X
+$0424: AA                  TAX   ; BUGFIX
+$0425: CA                  DEX   ; BUGFIX
+$0426: CA                  DEX
 $0427: A9 00               LDA #$00
 @next_channel:
 $0429: 9D 00 07            STA chan_env_stage,X
 $042C: 9D 6C 07            STA chan_level,X
 $042F: 9D 6D 07            STA chan_level + 1,X
-$0432: CA                  DEX 
-$0433: CA                  DEX   ; extra decrement for 2-byte stride
+$0432: CA                  DEX
+$0433: CA                  DEX   ; BUGFIX: extra decrement for 2-byte stride
 $0434: 10 F4               BPL @next_channel
 ```
 
@@ -1593,7 +1609,7 @@ $0434: 10 F4               BPL @next_channel
 No visible symptoms without a debugger. The effect happens to be benign by chance; the actual data encountered beyond the table bounds do not manifest any problems.
 
 ### Analysis
-While studying the code for symbolication, I happened upon this loop:
+While studying and symbolicating the code, I happened upon this loop:
 
 ```
 music_bank_letter:
@@ -1637,7 +1653,7 @@ If you enter Paws or Vesper on a horse, dismounting while in towne will cause on
 The same thing will happen in Jhelom, Minoc, or Magincia, if you haven't yet recruited the eligible resident.
 
 ### Analysis
-The dismount routine looks for an empty slot in the object table to remember the horse. It only checks slots $08-$1F because the first eight slots are reserved for mobs on the world map.
+The dismount routine looks for an empty slot in the object table to remember the horse. It only checks slots $08-$1F because, on the world map, the first eight slots are reserved for foes.
 
 ```
 @find_empty_slot:
@@ -1657,9 +1673,11 @@ The dismount routine looks for an empty slot in the object table to remember the
 [...]
 ```
 
-On the towne map though, the entire object table should be checked. There are no reserved slots; all 32 are equally available for NPCs and chests; they should also be available for horses.
+In the above mentioned townes, all of these slots are in use. Hence an existing object will be replaced by the horse being dismounted.
 
-This means the do_board routine must also be patched to check every slot for a horse. This is harmless in the world and now necessary in townes.
+The conventions for object table usage in a towne are different than on the world map. In towne, there are no reserved slots; all 32 are equally available for NPCs and chests; they should also be available for horses. Furthermore, the above mentioned townes do have at least one unused and empty slot within the first 8. Therefore the entire object table should be checked, not just the upper 24.
+
+This means the do_board routine must also be patched to check every slot for a transport. The patch need not check the map type, because the necessary revision for townes will have no impact for the world. When the world map is active there will simply be no transports in the first 8 slots and they'll be harmlessly skipped.
 
 ```
 do_board:
@@ -1750,7 +1768,7 @@ Level 8 has a ladder up, to the east of the Altar of Love, for which there is no
 ### Analysis
 It was pointed out to me that the retail DOS edition fixed both of these, by relocating the level 4 ladder and by introducing a level 7 ladder. These can be seen in the maps generated from its data files at the [Ultima Codex](https://wiki.ultimacodex.com/wiki/Wrong_(Ultima_IV)).
 
-Replicating the fix is as simple as changing the relevant bytes in the level maps of this dungeon. Byte value $10 is a ladder up, $20 is a ladder down.
+Replicating the fix is as simple as changing the relevant bytes in the level maps of this dungeon. Byte value $10 is a ladder up, $20 is a ladder down. ($40 is a chest and $00 is empty.)
 
 See the section "Some dungeon rooms lack proper entry placements" for more detail about the data layout of the dungeon maps.
 
@@ -1777,7 +1795,7 @@ offset(019a)
 ### Symptom
 In level 7 there is a secret exit in the east wall of the middle room, opened by a trigger against the west wall. However, for reasons unknown, there is a wall placed across the alcove that grants access to the eastern exit, so it cannot be reached.
 
-This is especially problematic if the room is _entered_ from the east. This can be reached if the player descends from level 6 via the up/down ladder at sextant coordinate A'F", A'B" - the one from which both orbs can be seen. If the player enters in this fashion, they can't get out the way they came in because it requires the secret trigger to open; neither can they reach the secret trigger since their way out of the alcove is blocked by this wall. They'll find themselves trapped in the room with no recourse but to commit suicide with a field spell or rebooting the game.
+This is especially problematic if the room is _entered_ from the east. This will be the case if the player descends from level 6 via the up/down ladder at sextant coordinate A'F", A'B"—the one from which both orbs can be seen. If the player enters in this fashion, they can't get out the way they came in because it requires the secret trigger to open; neither can they reach the secret trigger since their way out of the alcove is blocked by this wall. They'll find themselves trapped in the room with no recourse but to commit suicide with a field spell or rebooting the game.
 
 ### Analysis
 The obstruction wall was removed in the retail Commodore 64 and DOS editions of the game. It makes sense to do so for Apple II as well.
@@ -1797,7 +1815,7 @@ offset(4bb7)
 ## Cooldown timer for Hawkwind's virtue reward should match timer for shrine.
 
 ### Symptom
-Every time you talk to Hawkwind you are awarded Spirituality virtue points. Constrast with meditating at shrines, where the reward is only granted if 100 turns have passed since your previous meditation.
+Every time you talk to Hawkwind you are awarded Spirituality virtue points. This is inconsistent with meditating at shrines, where the reward is only granted if 100 turns have passed since your previous meditation.
 
 ### Analysis
 Both cooldown timers use the same memory location, `last_meditated` ($0019). However, the shrine correctly compares it against the third byte of the move counter (nnnnNNnn) to measure passage of time, whereas the Hawkwind code (SHP9) mistakenly compares it against the fourth byte (nnnnnnNN).
@@ -1821,14 +1839,14 @@ $8A08: 85 19               STA last_meditated
 ### Symptom
 By design, searching for Mandrake or Nightshade only succeeds if 10 turns have passed since the previously successful search.
 
-The counter is reset upon a successful search for ANY item on the Britannia world map, including quest items, not just reagents.
+However, the counter will aggressively reset upon a successful search for ANY item on the Britannia world map, including quest items, not just reagents.
 
 ### Analysis
 It's difficult to determine if this was a deliberate design decision or an unintended side effect. Having the counter reset in the code sequence for "YOU FIND" actually takes more bytes than if it were in both reagent sequences. In this location it has to re-load and re-mask the relevant move-counter byte. This suggests code compactness was not a consideration for this placement.
 
-It seems to me that finding a quest item should not reset the cooldown timer for reagents, since only reagents check for the timer expiration. In practice there are no quest items near enough to a reagent farm to suggest that one should deliberately interfere with the other. The only time a player might notice might be with particular series of Blink spells, or by coincidence should the move counter roll over to the same tens-place digit every hundred moves or so (this is a quirk of expediently storing only the tens digit for comparison rather than actually using a proper countdown timer).
+It seems to me that finding a quest item should not reset the cooldown timer for reagents, since only reagents check for the timer expiration. In practice there are no quest items near enough to a reagent farm to suggest that one should deliberately interfere with the other. The only time a player might notice is by using a particular series of Blink spells, or by coincidence having the move counter roll over to the same tens-place digit every hundred moves or so (this is a quirk of expediently storing only the tens digit for comparison rather than actually using a proper countdown timer).
 
-Thus, I've decided to make them independent.
+For this release I've decided to change the behavior and make them independent. I did not fix the hundred-moves cycle ... perhaps I should.
 
 ### Fix
 Relocate the store from `print_you_find` to both `@found` routines.
@@ -1900,7 +1918,7 @@ For 2 of the 6 flickering types, we can find proper foe types that look similar 
 * Lords and Ladies $1F => class Paladin $2A
 * Injured/sleeping person $38 => beggar $58
 
-For 2 more of the 6 flickering types, their lower neighbor is similar enough to approximate animation in a more pleasing way than their upper neighbor. For these we can simply swap in the lower neighbor to match the existing logic of the animation routine, which randomly takes the tile as given or adds one to it:
+For 2 more of the 6 flickering types, their lower neighbor is similar enough to approximate animation in a more pleasing way than their upper neighbor. For these we can simply swap in the lower neighbor to match the existing logic of the animation routine, which randomly takes the tile number as given or adds one to it:
 * Water $02 => Water $01
 * Horse $15 => Horse $14
 
@@ -2074,6 +2092,7 @@ Some of the changes include:
 * Dialogue: "sailer" => "sailor"
 * Dialogue: "magic missle" => "magic missile"
 
+There are dozens more. Consult the [diff](https://github.com/sean-gugler/u4remasteredA2/commit/222d9c81cb61ccada393e31b91689b7cc5c26e9d#diff-b349aa407128780444510db6644cb5a0ea42339b2a833a229ca53830a8c9894c) if you want to see them all.
 
 ***
 ## Katrina prints both excuses if virtue is too low
@@ -2085,7 +2104,7 @@ THOU ART NOT HUMBLEEXPERIENCED ENOUGH FOR ME TO JOIN THEE.
 ```
 
 ### Analysis
-There is a single routine for all characters that prints their rejection reasons. The sub-section for Katrina / Humility is lacking RTS, so it continues into the next section intended for Experience. No other characters or virtues have this problem.
+There is a single routine for all characters that prints their rejection reasons. The sub-section for Katrina / Humility is lacking an RTS instruction (ReTurn from Subroutine), so it continues into the next section intended for Experience. No other characters or virtues have this problem.
 
 ```
 src/patchedgame/towne/talk.s
@@ -2140,7 +2159,7 @@ LC
 ```
 
 ### Analysis
-The code that skips printing "CANDL" branches too far ahead. It seems likely that this branch targeted the next "local" label when instead it should have targeted a "named" label. (Assuming the assembler that was used for development supported that kind of labeling, the observed pattern fits this guess.) Possibly the label in question was given a name later, to be used as a direct jump target from somewhere else, but the local branch instruction was not updated.
+The code that skips printing "CANDL" branches too far ahead. It seems likely that this branch targeted the next "local" label when instead it should have targeted a "named" label. (This assumes the assembler that was used for development supported that kind of labeling; the observed pattern fits this guess.) Possibly the label in question was given a name later, to be used as a direct jump target from somewhere else, but the local branch instruction was not updated.
 
 In the following reconstructed disassembly, the miscalculated branch at $6206 jumps to $6234.
 ```
@@ -2241,7 +2260,7 @@ In conversation, part of Lord British's response to "HONESTY" mentions "MOONGLOW
 This mistake was corrected on a later pressing of the game, apparently. The "Ultima4_original.zip" contributed in 2005 by "Marvin" claims to be factory authentic, and has several fixes that are not present in the edition that 4am contributed.
 
 ### Fix
-Simply replace the text DAGGER with VERITY. Conviently, they're even the same length.
+Simply replace the text DAGGER with VERITY. Conveniently, they're the same length.
 
 
 ***
@@ -2274,7 +2293,7 @@ The official patch replaced the letter 'A' with a space. When recompiling from s
 
 The items in this section are intended to be invisible unless deliberately invoked. This allows a player to enjoy the experience of the original design without overt intrusion of anything "non-canon".
 
-The one exception is arguably my modification to the library. I hope purists will consider this in the same spirit as correcting grammar mistakes. If you object to such changes, feel free to fork this project or simply play the retail edition; it is eminently playable despite the flaws listed on this page, if one is careful to avoid them. (The stack issues can be mitigated by occasionally saving the game and rebooting.)
+The one exception is arguably my modification to the library puzzle. I hope purists will consider this in the same spirit as correcting grammar mistakes. If you object to such changes, feel free to fork this project or simply play the retail edition; it is eminently playable despite the flaws listed on this page, if one is careful to avoid them. (The stack issues can be mitigated by occasionally saving the game and rebooting.)
 
 ***
 ## Allow quit-&-save in dungeon.
@@ -2302,7 +2321,7 @@ Only three pieces of code need to be changed to permit dungeon saving, all in `s
 ### Implementation
 
 #### *Quit command*
-The handler checks explicitly for `current_location == loc_world`, so we will add a check for `game_mode == mode_dungeon` as well. The Britannia disk is already prompted before save; we will add an additional prompt after save to re-insert the dungeon disk if necessary. Conveniently, `mode_world(0) + 1 == disk_britannia(1)` and `mode_dungeon(2) + 1 == disk_dungeon(3)`, so we can use simple arithmetic for this.
+The handler checks explicitly for `current_location == loc_world`, so we will add a check for `game_mode == mode_dungeon` as well. The Britannia disk is already prompted before save; we will add an additional prompt after save to re-insert the dungeon disk if necessary. Conveniently, `mode_world(0) + 1 == disk_britannia(1)` and `mode_dungeon(2) + 1 == disk_dungeon(3)`, so we can use simple arithmetic for this code logic.
 
 ```
 cmd_quit:
@@ -2317,7 +2336,7 @@ $58E4: 20 4B 59            JSR @print_move_count
 ---> : F0 07               BEQ :+
 
 $58E7: A5 0A               LDA current_location
-$58E9: F0 03               BEQ +
+$58E9: F0 03               BEQ :+
 $58EB: 4C A1 41            JMP done_not_here
 
 $58EE: A9 00       +       LDA #music_off
@@ -2359,7 +2378,7 @@ $4099: 85 0B               STA game_mode       ;mode_suspended
 $409B: 85 F5               STA wind_direction  ;wind_dir_west
 $409D: A9 FF               LDA #$FF
 $409F: 85 CD               STA music_volume
-$40A1: 20 31 51            JSR load_dungeon
+$40A1: 20 31 51            JSR load_dungeon    ;new routine, see next section below
 $40A4: 4C 11 64            JMP cmd_done
 
 @start_in_world:
@@ -2410,14 +2429,14 @@ $515B: 20 20 03            JSR music_ctl
 $515E: 60                  RTS                ; <-- ADDED
 ```
 
-A fair number of additional bytes were needed to implement this feature. Several optimizing rewrites were needed to fit it. See the section below on "Space Optimizations".
+41 additional bytes were needed to implement this feature. Several optimizing rewrites were needed to fit it. See the section below on "Space Optimizations".
 
 
 ***
 ## Select an active character in combat for faster exploration in dungeon rooms.
 
 ### Goal
-Import a useful feature from Ultima V and direct all combat commands to a single character, instead of taking turns through all of them.
+Back-port a useful feature from Ultima V and direct all in-combat commands to a single character, instead of taking turns through each character.
 
 ### Analysis
 This feature is imported nearly verbatim from the Commodore 64 Remastered edition. Only `active_char_combat_start` is changed: skip the call to `j_clearkbd` and just RTS.
@@ -2468,7 +2487,7 @@ See `src/trainer/TRAINERS.s` for the actual routines called by the above hooks.
 During the initial loading screen, press 'T' to see the "Trainer" menu and enable cheat codes.
 
 ### Analysis
-The menu layout and code was ported nearly verbatim from the Remastered edition for Commodore 64. Adjustments were made to accommodate Apple arrow keys and lack of color highlighting.
+The menu layout and code were ported nearly verbatim from the Remastered edition for Commodore 64. Adjustments were made to accommodate Apple arrow keys and lack of color highlighting.
 
 I chose to make the menu hidden unless invoked because I prefer the aesthetic of preserving the original experience as much as possible. I'm not against enhancements, but if they can be invisible and non-intrusive to those who would rather ignore them, so much the better.
 
@@ -2620,9 +2639,9 @@ We are lucky again that `terrain_occlusion` is the only one stored in the saved 
 #### Choosing values for balloon movement states
 There are several regions of code I needed to re-formulate. Using "L,D,S" as shorthand for Land, Drift, and Steer values, "M" as shorthand for the Movement variable, and "T,O" as shorthand for the current values of the Trainer and Occlusion variables:
 ```
-1. LOAD      M =: S if O && T, else D if O, else L
-2. KLIMB     M =: S if L && T, else D
-3. DESCEND   M =: S if D && T, else L if over grass
+1. LOAD      M := S if O && T, else D if O, else L
+2. KLIMB     M := S if L && T, else D
+3. DESCEND   M := S if D && T, else L if over grass
 4. MOVE      allow if S
 5. X-IT      allow if L
 6. END TURN  skip mobs if D || S
@@ -2633,9 +2652,9 @@ SAVE needs no change regardless of how I re-assign values to `balloon_movement`.
 
 To use as few bytes as possible, I tried to lean heavily on flags Carry, Zero, and Negative, and instructions INX, DEX, INC, DEC, LSR, ASL, ORA, AND. My explorations focused on choosing the best three values among candidates -1, 0, 1, 2.
 
-Note that `D || S == not L`, and that L can be trivially tested by bending the rules of clean semantic separation and checking `terrain_occlusion` for zero. Formulas that depend only on L are not considered in evaluation of candidate value-sets since their byte counts are unaffected by any choice of movement values.
+Note that `D || S == not L`, and that L or not L can be trivially tested by bending the rules of clean semantic separation and checking `terrain_occlusion` instead. Formulas that depend only on L are not affected by choice of values for `balloon_movement` and may be excluded from evaluation of candidate value-sets.
 
-The following table shows the number of additional bytes needed for a given set of L,D,S values. The three rows show the choices that yielded the smallest results for Load, Klimb, and Descend, respectively. 
+I've omitted the full code listings for each candidate here and simply summarized my results. The following table shows the number of additional bytes needed for a given set of L,D,S values. The three rows given show the choices that yielded the smallest results for Load, Klimb, and Descend, respectively. 
 | L |  D | S | LOAD | KLIMB | DESCEND | MOVE | WIND | TOTAL |
 | - |  - | - | - | - | - | - | - | - |
 | 0 |  1 | 2 |   9 |  15 |  17 |  20 |   5 |  66 |
@@ -2655,7 +2674,7 @@ Each "Logic" statment from above is repeated to show the intended semantic effec
 
 __LOAD__
 * Logic
-  * M =: S if O && T, else D if O, else L
+  * M := S if O && T, else D if O, else L
 * Formula
   * M = O ? (T - 1) : (O + 1)
 ```
@@ -2676,7 +2695,7 @@ $40AF: 85 0A               STA current_location
 
 __KLIMB__
 * Logic
-  * M =: S if L && T, else D
+  * M := S if L && T, else D
   * note L implies 'not O'
 * Formula
   * M = O ? -1 : T - 1
@@ -2707,7 +2726,7 @@ $56E4: 4C 13 64            JMP cmd_done
 
 __DESCEND__
 * Logic
-  * M =: S if D && T, else L if over grass
+  * M := S if D && T, else L if over grass
 * Formula
   * note bit $02 is only on if M == D
   * if not (M/2 & T): M = 0
@@ -2821,7 +2840,7 @@ tile_effect:
 [...]
 <--- : A5 F4             ; LDA balloon_movement
 ---> : A5 0D               LDA terrain_occlusion
-$6443: 10 01               BPL +
+$6443: 10 01               BPL :+
 $6445: 60                  RTS          ;airborne
 ```
 
@@ -3004,7 +3023,7 @@ check_avoid:
 The 'T' key is used to Talk with NPCs in townes, but has no purpose on the world surface. It can be re-used to Teleport instead.
 
 ### Analysis
-This trainer was written by MagerValp for the Commodore 64 remaster, taking advantage of the existing teleport routine in the SUBS file used for moongate travel. Five types of teleport destination were supported: Towne, Dungeon, Shrine, Location (castle or village), and arbitrary world X/Y Coordinate. There are 8 locations each for the 4 categories supported, but in the existing retail location table, Townes are sandwiched between Castles and Village, making the math lightly more complicated.
+This trainer was written by MagerValp for the Commodore 64 remaster, taking advantage of the existing teleport routine in the SUBS file used for moongate travel. Five types of teleport destination were supported: Towne, Dungeon, Shrine, Location (castle or village), and arbitrary world X/Y Coordinate. There are 8 locations each for the 4 categories supported, but in the existing retail location table, Townes are sandwiched between Castles and Village, making the math slightly more complicated.
 
 Here's a visual summary of the location_map_x/y tables in ULT4.s
 ```
@@ -3012,7 +3031,7 @@ CCCCTTTTTTTTVVVVDDDDDDDDSSSSSSSS
 12341234566856781234567812345678
 ````
 
-To fit in the more limited memory on Apple 2, I simplified the logic by combining the first two, and accepting a LETTER as input instead of a NUMBER for all location types, same as the way coordinates are input. For towne-like locations this has the additional benefit of matching exactly the in-game letter assignments used to view those locations from the observatory.
+To fit in the more limited memory on Apple 2, I simplified the logic by combining Towne and Location, and accepting a LETTER as input instead of a NUMBER for all location types. This allow me to re-use the code for inputting raw coordinates, which also expects a letter in the range A-P. For towne-like locations this has the additional benefit of matching exactly the in-game letter assignments used to view those locations from the observatory.
 ```
 TTTTTTTTTTTTTTTTDDDDDDDDSSSSSSSS
 ABCDEFGHIJKLMNOPABCDEFGHABCDEFGH
@@ -3021,9 +3040,9 @@ ABCDEFGHIJKLMNOPABCDEFGHABCDEFGH
 Upon teleporting, the C64 code clears the entire object table, including any transports that might be on the world map. I altered the trainer to only clear the "monster" region of the object table (slots 0-7), leaving alone any chests and transports.
 
 ### Implementation
-The full trainer code can be found in `src/trainer/TRAINERS.s`.
+The full trainer code can be found in `src/trainer/TRAINERS.s`. Its main entry point is a subroutine which either returns normally if Talk is appropriate or else pops the return address and jumps directly to cmd_done after potentially calling `jsr j_player_teleport`.
 
-The injection in main code is a simple subroutine call, which either returns if Talk is appropriate or else pops the return address and jumps directly to cmd_done after potentially calling `jsr j_player_teleport`.
+The injection in main code can then be a simple call to that subroutine.
 ```
 src/patchedgame/program/ULT4.s
 
@@ -3286,7 +3305,7 @@ There is a talking campfire in Yew. Like any other NPC, it can be attacked. It b
 We need to add two special cases to the code: first in the movement routine, and second in the ranged attack logic. Both of these are straightforward and simple.
 
 ### Fix
-In the 'try_foe_move' routine, add a case next to 'tile_reaper' that makes 'tile_camp_fire' behave the same.
+In the 'try_foe_move' routine, add a case next to 'tile_reaper'—which is immobile—that makes 'tile_camp_fire' behave the same.
 
 ```
 src/patchedgame/program/ULT4.s
@@ -3612,7 +3631,7 @@ If possible, I'd rather not require the player to manually activate these routin
 
 Luckily an automatic machine identification routine was published in [Apple II Miscellaneous Technical Note #2](https://prodos8.com/docs/technote/misc02/). Most of that routine is unnecessary for Ultima IV since we may assume the presence of DOS 3.3 and 64 KB RAM as required for the game to run at all.
 
-Ultima IV already includes some code to identify the //c model in a manner completely consistent with the published Technical Note, by checking ROM for 2 signature bytes. It does this to exclude the //c from sound driver activation since that model could not possibly have a slotted Mockingboard installed in its day. (I've made a separate patch to support newer products such as the Mockingboard 4C, documented elsewhere.)
+Ultima IV already includes some code to identify the //c model in a manner completely consistent with the published Technical Note, by checking ROM for 2 signature bytes. It does this to exclude the //c from sound driver activation since that model could not possibly have a slotted Mockingboard installed in its day. (I've made a separate patch to support later products such as the Mockingboard 4C, documented elsewhere.)
 
 ```
 @activate_mockingboard
@@ -3650,7 +3669,7 @@ That routine can be called again in 16-bit mode to learn more about the specific
 
 ### Implementation
 
-First, relocate the hardware model detection routine from `activate_mockingboard` to early startup in INIT. We can store the detection results in a zero-page address reserved for game state, since we'll be done with it before the game loads PRTY and starts using that address. I've chosen result values that make it simple to branch for the two models we care about: //c (Z flag) and IIgs (N flag).
+First, relocate the hardware model detection routine from `activate_mockingboard` to early startup in INIT. We can store the detection results in a zero-page address reserved for game state, since we'll be done with it before the game loads PRTY and takes over usage of that address. I've chosen result values that make it simple to branch for the two models we care about: //c (Z flag) and IIgs (N flag).
 
 ```
 src/patchedgame/program/INIT.s
@@ -3815,11 +3834,1520 @@ src/patchedgame/program/BOOT.s
 
 On the Commodore 64, no DOS needs to be resident in memory so there was enough unused memory to place all trainer routines together. On Apple II, the largest connected region I could find was about 2 pages at the end of the area reserved for music data, unused because no actual tunes are that large.
 
-I chose the two largest trainers to fit in the unused music region. The rest needed to be injected directly at the code sites that were patched in-place on C64. While this does marginally reduce their size, not needing setup and cleanup code in many cases, there just wasn't enough memory in the main area to fit them all.
+I chose the two largest trainers to fit in the unused music region. The rest needed to be injected directly into the code, rather than patching with JMP calls as was done on C64. Doing it this way marginally reduces their size, not needing setup and cleanup code in many cases ... still there just wasn't enough memory in the main area to fit them all.
 
 Fortunately, there were several opportunities for code reduction in both ULT4 and SUBS to make enough room. This section documents those optimizations. None of them are intended to change behavior; they all behave identically but with fewer bytes.
 
-[Details to be posted later.]
+In total, I was able to reclaim 347 bytes in ULT4 and 42 bytes in SUBS. (Plus 75 bytes in LORD; not useful for trainers, but trivially easy so why not?)
+
+
+***
+## Duplicate code to calculate distance
+
+44 bytes reclaimed in ULT4
+
+### Analysis
+There exists a general routine for calculating distance between a foe and the player. There is a separate routine called specifically for characters in a towne, but it is byte-wise identical to the general routine. It is even located next to it in memory.
+
+### Implementation
+The second routine may be completely removed. The one place that calls it may be patched to call the general routine instead.
+
+```
+mobs_act_towne:
+[...]
+@toward_player:
+	jsr manhattan_dist
+```
+
+
+***
+## Unused code to fetch tile from world cache
+
+31 bytes reclaimed in SUBS
+
+### Analysis
+The world map is divided into 16x16 regions. Only the nearest four regions (2x2) are cached in memory. As the player crosses region boundaries, the two now-distant regions are purged from cache and replaced with two fresh ones from disk.
+
+There is a general routine at $1378 that, given X and Y coordinates relative to this 2x2 cache, calculates the memory address for that coordinate.
+
+Nothing ever calls this routine. Yet there is nearly-identical code in both the `update_britannia` and `gettile_britannia` routines. The only difference between the three is which coordinate variables are used as input:
+
+| Routine | Input |
+| - | - |
+| update_britannia | $C4,$C5 = curr_x, curr_y |
+| gettile_britannia | $06,$07 = dest_x, dest_y |
+| unused | $02,$03 = tile_xpos, tile_ypos |
+
+### Implementation
+The unused routine may be completely removed.
+
+To reclaim another approximately 28 bytes, `update_britannia` could possibly be refactored to call `gettile_britannia`. Careful analysis would need to be done to make sure the `dest_x|y` variables are safe to use instead of `curr_x|y`.
+
+
+***
+## Unused code for Lord British to revive dead player
+
+75 bytes reclaimed in LORD
+
+### Analysis
+For details, see the section "Auto-resurrect the main player".
+
+
+***
+## Consolidate walk routines
+
+24 bytes reclaimed in ULT4
+
+### Analysis
+Each of the four cardinal directions has its own routine to implement walking. They are quite similar in structure. Here's the one for "UP", which we'll then compare to "RIGHT":
+
+```
+cmd_direction_up:
+[...]
+    lda tile_north
+    jsr check_slow_terrain
+    beq :+
+    jsr done_slow_progress
+    jmp @done
+
+:   lda #sound_footstep
+    jsr j_playsfx
+    lda game_mode
+    cmp #mode_world
+    bne @towne
+    jsr j_move_north
+    lda tile_north
+    jmp check_enter_moongate
+
+@towne:
+    dec player_ypos
+    lda player_ypos
+    bpl @done
+    pla 
+    pla 
+    jmp leave_to_world
+
+@done:
+    rts 
+```
+
+The only differences are the `tile_?` direction to check, the adjustment to the appropriate `player_?pos` variable, and which `j_move_?` routine to call.
+
+```
+cmd_direction_right:
+[...]
+    lda tile_east    ; DIFFERENT
+    jsr check_slow_terrain
+    beq :+
+    jsr done_slow_progress
+    jmp @done
+
++   lda #sound_footstep
+    jsr j_playsfx
+    lda game_mode
+    cmp #mode_world
+    bne @towne
+    jsr j_move_east  ; DIFFERENT
+    lda tile_east    ; DIFFERENT
+    jmp check_enter_moongate
+
+@towne:
+    inc player_xpos  ; DIFFERENT
+    lda player_xpos  ; DIFFERENT
+    cmp #xy_last_towne
+    bcc @done
+    pla 
+    pla 
+    jmp leave_to_world
+
+@done
+    rts 
+```
+
+This takes a total of 4 x 36 bytes = 144. We can refactor these to use a common subroutine.
+
+### Implementation
+To make the subroutine more compact, we can take advantage of the 6502's ability to run self-modifying code and directly set the jump destination and x,y value tests each time we call the routine.
+
+3 additional bytes can be saved by replacing the `done_slow_progress` call sequence of "JSR, then JMP to RTS" with a single "JMP".
+
+Checking and adjusting x,y becomes a little more complex. Since there are four possible manipulations (-X, +X, -Y, +Y), putting that knowledge into the common routine would nullify the 4x size reduction. Yet the player position variables must only be updated upon successful towne motion (is not world, is not slowed), which is part of the logic we're trying to consolidate. To keep the four call sites as small as possible, I spend 5 bytes (x4) to pass the tentative new coordinate values in the X and Y registers. The common routine will need to commit them to memory if accepted, and it will need to process both rather than just the one that is changing, but these costs are offset by the 4x savings on the identical code for sound, moongate, and leaving towne.
+
+As for the "ask to exit" trainer, it can now be injected in one location instead of the four original `jmp leave_to_world` calls.
+
+The new routine looks like this:
+
+```
+; INPUT: A = dest tile  X,Y = dest location
+try_walk:
+	sta zp_save_reg1         ; CHANGED
+	stx try_walk_x           ; ADDED
+	sty try_walk_y           ; ADDED
+	jsr check_slow_terrain
+	bne :+
+	jmp done_slow_progress
+
+:	lda #sound_footstep
+	jsr j_playsfx
+	lda game_mode
+	cmp #mode_world
+	bne try_walk_towne
+	jsr j_move_north         ; <-- try_walk_handler
+	lda zp_save_reg1         ; CHANGED
+	jmp check_enter_moongate
+
+try_walk_towne:
+	lda #0                   ; <-- try_walk_x
+	cmp #xy_last_towne
+	bcs try_walk_exit
+	lda #0                   ; <-- try_walk_y
+	cmp #xy_last_towne
+	bcs try_walk_exit
+@allow_move:
+	sta player_ypos          ; ADDED
+	lda try_walk_x           ; ADDED
+	sta player_xpos          ; ADDED
+	rts
+try_walk_exit:
+; TRAINER: ask first
+	lda trainer_exit
+	beq @exit
+	jsr j_primm
+	.byte "Exit? ", 0
+	jsr input_char
+	cmp #'Y'
+	beq @exit
+	sec  ; cancel
+	rts
+; TRAINER end
+@exit:
+	pla
+	pla
+	jmp leave_to_world
+```
+
+The calls to this routine are now suitably compact:
+
+```
+cmd_direction_up:
+[...]
+	lda #<j_move_north
+	sta try_walk_handler
+	lda tile_north
+	ldx player_xpos
+	ldy player_ypos
+	dey
+	jmp try_walk
+```
+
+The new total is 4 x 15 bytes plus 60 for the routine, for a total of 120 bytes. This makes room for the 24 bytes needed for the trainer.
+
+Upon reflection for this write-up, we could recover an additional 3 bytes if there are two zero-page addresses idling unused during this brief context, which we could use for `try_walk_x/y`. The addresses in `zp_map_scroll.i` seem like good candidates.
+
+***
+## Duplicate "print digit" routine
+
+3 bytes reclaimed in SUBS
+
+### Analysis
+There is a `printdigit` routine, used from many places, that takes a value in the range 0 .. 9 and sends the corresponding glyph '0' .. '9' to the display output routine, where $30 == '0' and $39 == '9'.
+
+```
+printdigit:
+	clc
+	adc #$30
+	jsr console_out
+	rts
+```
+
+The `printbcd` subroutine needs to do this twice; first for the upper 4 bits, then for the lower 4 bits.
+
+```
+printbcd:
+	sta zp_number
+	jsr div16
+
+	clc
+	adc #$30
+	jsr console_out
+
+	lda zp_number
+	and #$0f
+
+	clc
+	adc #$30
+	jsr console_out
+
+	rts
+```
+
+I've slightly misled my readers here; the above samples are not the actual published game code. The original authors cleverly recognized that the tail of `printbcd` is identical to `printdigit` so they strategically located it just above in memory, so as to fall through instead of duplicating that code. They have also already made the optimization that "JSR then RTS" has the same effect as "JMP" at the very end.
+
+```
+; ACTUAL CODE
+
+printbcd:
+	sta zp_number
+	jsr div16
+
+	clc
+	adc #$30
+	jsr console_out
+
+	lda zp_number
+	and #$0f
+printdigit:
+	clc
+	adc #$30
+	jmp console_out
+```
+
+We can further reduce duplication by noting that the first half is ALSO identical, and can be replaced with a JSR call.
+
+### Implementation
+
+```
+printbcd:
+	sta zp_number
+	jsr div16
+	jsr printdigit    ; <--
+	lda zp_number
+	and #$0f
+printdigit:
+	clc
+	adc #$30
+	jmp console_out
+```
+
+Upon reflection for this write-up, I notice an additional byte could be saved by replacing `clc; adc #$30` with `ora #$30`.
+
+
+***
+## In-line "get sign" routine
+
+6 bytes reclaimed in SUBS
+
+_NOTE:_ This optimization was later _rolled back_! See section on "Math optimizations"
+
+### Analysis
+There is an internal subroutine to return -1, 0, or +1 based on the sign of the input value. Since it is only called in once place, and it is not exposed through the jump table external API, we can relocate that code to be in-line and remove the JSR call.
+
+NOTE: I would not do this in living library code. Only while hacking a completed product.
+
+```
+	jsr rand
+	jsr getsign
+[...]
+getsign:
+	cmp #$00
+	beq @zero
+	bmi @negative
+	lda #$01
+	rts
+@negative:
+	lda #$ff
+@zero:
+	rts
+```
+
+When in-lining, the `cmp #$00` becomes redundant, as the Z and N flags will already be set by `jsr rand`.
+
+To preserve the `rts` behavior in the case of +1, we can use a common 6502 assembly trick and replace it with a `bit` opcode. Since the 'BIT' instruction does not affect the A register, it can be used to skip any arbitrary two bytes—in effect it uses a single byte to unconditionally branch forward over the `lda #$ff` instruction. (Care must be taken when using this trick that the resulting memory access does not have side effects, such as polling a memory-mapped I/O port. Our situation here is safe because address $FFA9 is in ROM space.)
+
+### Implementation
+
+```
+20 4A 15     jsr rand
+F0 07        beq @zero
+30 03        bmi @negative
+A9 01        lda #$01
+2C           .byte opcode_bit  ;"bit $ffa9"
+  @negative:
+A9 FF        lda #$ff
+  @zero:
+[...]
+```
+
+
+***
+## Redundant zero check getting player number
+
+2 bytes reclaimed in SUBS
+
+### Analysis
+
+The routine to input a player number from the user looks like this:
+
+```
+getplayernum:
+	jsr waitkey
+	beq @gotnum  ; [1]
+	sec
+	sbc #char_num_first
+	cmp #$09
+	bcc @gotnum
+	lda #$00     ; [2]
+@gotnum:
+```
+
+1. If `waitkey` times out, this routine ends with A = 0.
+
+2. If the input key is not in the range '0' .. '9' ($B0 .. $B9), this routine sets A = 0.
+
+Condition 1 is superfluous and may be removed. The range test alone will have the desired effect when given the timeout value of 0.
+
+
+***
+## Consolidate incrementers for gold and experience 
+
+22 bytes reclaimed in ULT4
+
+### Analysis
+
+The two routines for incrementing the player's gold and experience values are nearly identical. Both are straightforward 4-digit adders. The only differences are the addresses for the 4-digit value and the zero-page input.
+
+```
+inc_party_gold:
+	sta zp_amount
+	ldy #party_stat_gold_lo
+	sed
+	clc
+	lda party_stats,y
+	adc zp_amount
+	sta party_stats,y
+	dey
+	lda party_stats,y
+	adc #$00
+	sta party_stats,y
+	cld
+	bcc @no_overflow
+	lda #$99
+	sta party_stats,y
+	iny
+	sta party_stats,y
+@no_overflow:
+	rts
+
+
+inc_player_exp:
+	sta zp_number1
+	jsr j_get_stats_ptr
+	ldy #player_experience_lo
+	sed
+	clc
+	lda (ptr1),y
+	adc zp_number1
+	sta (ptr1),y
+	dey
+	lda (ptr1),y
+	adc #$00
+	sta (ptr1),y
+	cld
+	bcc @no_overflow
+	lda #$99
+	sta (ptr1),y
+	iny
+	sta (ptr1),y
+@no_overflow:
+	rts
+```
+
+These can be refactored to share a single subroutine.
+
+### Implementation
+
+Since `inc_player_exp` already makes use of indirect addressing through the `ptr1` variable, we can modify the `inc_player_gold` routine to use that variable. We'll also modify it to use the same zero-page input. Then we'll split `inc_player_exp` into a prologue unique to it and a common entry point, simply by introducing a new label between the two.
+
+```
+inc_party_gold:
+	sta zp_number1
+	ldy #party_stat_gold_lo
+	lda #<party_stats
+	sta ptr1
+	lda #>party_stats
+	sta ptr1 + 1
+	bne inc_4_digit   ; always
+
+inc_player_exp:
+	sta zp_number1
+	jsr j_get_stats_ptr
+	ldy #player_experience_lo
+inc_4_digit:
+	sed
+	clc
+	lda (ptr1),y
+	adc zp_number1
+[etc.]
+```
+
+This reduces `inc_party_gold` from 36 bytes to 14 bytes, reclaiming 22.
+
+NOTE, we must also adjust `collect_gold`, which calls `inc_party_gold`, to check `zp_number1` ($D8) instead of `zp_amount` ($DA) upon its return.
+
+
+***
+## Convert terrain check from if/else-if series into table lookup
+
+25 bytes reclaimed in ULT4
+
+### Analysis
+
+The original code tests for each possible terrain that slows movement, branching to a matching probability routine. The probability routines themselves are identical to each other except for one distinguishing operand.
+
+```
+check_slow_terrain:
+	cmp #tile_swamp
+	beq @chance_4
+	cmp #tile_brush
+	beq @chance_8
+	cmp #tile_forest
+	beq @chance_4
+	cmp #tile_hills
+	beq @chance_2
+	cmp #tile_field_fire
+	beq @chance_2
+@allowed:
+	lda #$00
+	rts
+@slowed:
+	lda #$ff
+	rts
+
+@chance_8:
+	jsr j_rand
+	and #$07
+	beq @slowed
+	bne @allowed
+@chance_4:
+	jsr j_rand
+	and #$03
+	beq @slowed
+	bne @allowed
+@chance_2:
+	jsr j_rand
+	and #$01
+	beq @allowed
+	bne @slowed
+```
+
+This is essentially mixing game data with code. It's not an unreasonable approach for small amounts of data, but even in this small case we find that generic code with compactly-authored data in tables results in a smaller overall byte footprint.
+
+Apart from the table optimization, we can further reduce this code by modifying the return value API. Instead of setting A=0,-1 we can pass the Z flag directly from the probability check.
+
+### Implementation
+
+For indexing the new tables, I've chosen to use the Y register instead of X. This will be useful later during the section "Simplify terrain check result".
+
+The new routine looks like this:
+
+```
+; INPUT: A = tile type to check
+; OUTPUT: Z = slow
+; AFFECTS: A,Y
+check_slow_terrain:
+	ldy #4
+@next:
+	cmp @tile_type,y
+	bne @skip
+	jsr j_rand
+	and @slow_chance,y
+	rts  ; Z flag true means "slowed"
+@skip:
+	dey
+	bpl @next
+	rts  ; Z flag will be false, meaning "not slowed"
+@tile_type:
+	.byte tile_swamp
+	.byte tile_brush
+	.byte tile_forest
+	.byte tile_hills
+	.byte tile_field_fire
+@slow_chance:
+	.byte $03
+	.byte $07
+	.byte $03
+	.byte $01
+	.byte $01
+```
+
+Note that we must also update each place that calls this routine to check the Z flag instead of the A register upon return. Fortunately this does not affect bytes used, we only need replace the branch instruction types. (We can also take this opportunity to standardize the previous confusing inconsistency of which flag to check, Z or N.)
+
+| Meaning | Old API | New API |
+| - | - | - |
+| allowed | A=0 : beq, bpl | Z=0 : bne |
+| slowed | A=-1 : bne, bmi | Z=1 : beq |
+
+```
+try_walk:
+	jsr check_slow_terrain
+	beq ==> bne
+
+try_move:
+	jsr check_slow_terrain
+	beq ==> bne
+
+legal_move_world_twn:
+	jsr check_slow_terrain
+	bpl ==> bne
+
+legal_move_combat:
+	jsr check_slow_terrain
+	bmi ==> beq
+```
+
+
+***
+## Simplify water check result
+
+8 bytes reclaimed in ULT4
+
+### Analysis
+
+Inspired by the previous optimization, I looked for other places where an `A = 0 | -1` result could be replaced with a status flag check.
+
+The routine that checks for permissible ship movement was a fun one to revise. Here is a visualization (not to scale) of tile types $00-$FF where 'A' indicates movement is allowed (see also the Commodore file [tiles.png](https://raw.githubusercontent.com/sean-gugler/u4remastered/master/src/tiles/tiles.png))
+
+```
+| deep water | shallow water, various | whirlpool, twister | monsters |
+|AAAAAAAAAAAA|------------------------|AAAAAAAAAAAAAAAAAAAA|----------|
+```
+
+The retail logic could be summarized thus:
+
+1. if tile < shallow water, YES
+2. else if tile < whirlpool, NO
+3. else if tile < monster, YES
+4. else NO
+
+```
+can_ship_move_here:
+	cmp #tile_water_shallow
+	bcc @yes
+	cmp #tile_whirlpool
+	bcc @no
+	cmp #tile_monster
+	bcs @no
+@yes:
+	lda #$00
+	rts
+@no:
+	lda #$ff
+	rts
+```
+
+While this is a sensible approach, it occurred to me that each "if" relies on checking the C (carry) flag after CMP ... so if I could re-order the checks in a way that CMP results themselves are the return value, I could not only eliminate the `lda #$00` and `lda #$ff` instructions, I might be able to avoid any explicit SEC or CLC.
+
+This is achieved by first splitting the range in half. In both sub-ranges, the lower portion (C=0) is "allowed" and the upper portion (C=1) is "denied". The new logic looks like this:
+
+```
+if tile < whirlpool
+    return (tile < shallow water)
+else
+    return (tile < monster)
+```
+
+### Implementation
+
+```
+; INPUT: A = tile type
+; OUTPUT: C set = cannot move here
+can_ship_move_here:
+	cmp #tile_whirlpool
+	bcs @high
+	cmp #tile_water_shallow
+	rts
+@high:
+	cmp #tile_monster
+	rts
+```
+
+As with the previous optimization, we must also update each place that calls this routine to check the C flag instead of the A register upon return.
+
+| Meaning | Old API | New API |
+| - | - | - |
+| allowed | A=0 : beq, bpl | C=0 : bcc |
+| denied | A=-1 : bne, bmi | C=1 : bcs |
+
+```
+cmd_direction_up:  ; likewise for down, left, right
+@move_ship:
+	jsr can_ship_move_here
+	bpl ==> bcc
+```
+
+
+***
+## Redundant code in random-modulo
+
+7 bytes reclaimed in ULT4
+
+### Analysis
+
+The basic `j_rand` routine returns a complete pseudo-random byte, producing a number in the range 0-255.
+
+Many of the random numbers needed by the game are in a range that's a power of 2. In those situations the caller will just bit-mask the result from `j_rand` directly.
+
+For other ranges, the following `rand_modulo` routine implements the "rand % N" formula to produce results in the range 0 through N-1. (The distribution is not uniform, but it's good enough.)
+
+While studying this code, I found some unnecessary parts. I've marked them here with inline comments:
+
+```
+rand_modulo:
+	cmp #$00
+	beq @done
+	sta modulus
+	jsr j_rand
+@subtract:
+	cmp modulus
+	bcc @clear_flags
+	sec               ; C=1 anyway here; bcc above did not branch
+	sbc modulus
+	jmp @subtract
+
+@clear_flags:
+	cmp #$00          ; calling code never checks flags, only A register
+@done:
+	rts
+
+modulus:
+	.byte 0           ; we can use address $F1 in zero page instead
+```
+
+$F1 is a safe location for temporary use. The only other places that use it are the moongate sprite animation and the line-of-sight calculation. Both uses are scoped to their respective subroutines, not expected to persist, so none of them interfere with each other.
+
+Using a zero-page address for `modulus` saves one additional byte each in the `sta`, `cmp`, and `sbc` instructions that refer to it.
+
+### Implementation
+
+Remove the lines marked above, and add this one line to the top of the file:
+
+```
+modulus = $f1
+```
+
+
+***
+## Combine duplicate terrain checks
+
+85 bytes reclaimed in ULT4
+
+### Analysis
+
+The `collide_terrain` section within `legal_move_world_twn` is nearly identical to the one within `legal_move_combat`. The differences are:
+
+| | `legal_move_world_twn` | `legal_move_combat` |
+| - | - | - |
+| X register | given as input to subroutine | `ldx zp_cur_foe_index` |
+| A register | `lda object_tile_type,x` | `lda combat_foe_tile_type,x` |
+| ship check | present | absent |
+| restore X | required | absent |
+
+We can combine these into a single new subroutine by starting after the first two items, so that `A` is the sole input value, and incorporating the ship check and `X` restoration.
+
+There is no harm in checking for a ship during combat even though there will never be one. There is no harm in "restoring" `X` for combat even if its previous value was never saved; the caller expects nothing of the `X` register on return so it can be anything, even garbage. For both of these, the extra cycles of runtime are worth the byte savings.
+
+Even though the instance in `legal_move_world_twn` has all the features we want, it will be better to eliminate that one and replicate its unique features into the second instance for reasons of code compactness and `X` scope reduction in a later optimization.
+
+### Implementation
+
+The new subroutine and its two call sites look like this:
+
+```
+legal_move_world_twn:
+	stx zp_save_reg2
+	[...]
+	lda object_tile_type,x
+	jsr collide_terrain     ; [1] NEW, replaces in-line clone
+	rts
+
+legal_move_combat:
+	[...]
+	ldx zp_cur_foe_index
+	lda combat_foe_tile,x
+	; continue, since the new shared routine immediately follows
+
+collide_terrain:
+	bpl @land
+	cmp #tile_twister
+	bcc @water
+	beq @fly
+	cmp #tile_bat
+	beq @fly
+	cmp #tile_ghost
+	beq @phase
+	cmp #tile_insects
+	beq @fly
+	cmp #tile_zorn
+	beq @phase
+	cmp #tile_daemon
+	beq @fly
+	cmp #tile_dragon
+	beq @fly
+	cmp #tile_balron
+	beq @fly
+	bne @land
+@phase:
+	lda zp_tile_type
+	cmp #tile_water_end
+	bcc @deny
+	cmp #tile_field_lightning
+	bne @allow
+	beq @deny
+@land:
+	lda zp_tile_type
+	jsr j_blocked_tile
+	bpl @allow
+	bmi @deny
+@water:
+	cmp #tile_pirate
+	bne @water_creature
+	lda zp_tile_type
+	cmp #tile_water_shallow
+	bcc @allow
+	bcs @deny
+@water_creature:
+	lda zp_tile_type
+	cmp #tile_water_end
+	bcc @allow
+	bcs @deny
+@fly:
+	lda zp_tile_type
+	cmp #tile_water_end
+	bcc @allow
+	jsr j_blocked_tile   ; [2] ONCE (see below)
+	bpl @allow
+	bmi @deny
+
+@allow:
+	ldx zp_save_reg2
+	lda #$00
+	rts
+@deny:
+	ldx zp_save_reg2
+	lda #$ff
+	rts
+```
+
+1. The new call is implemented as JSR+RTS instead of JMP because I need it this way for an "X preservation" improvement below.
+
+2. At the line marked "ONCE" above, the retail edition had this call TWICE in a row for no apparent reason.
+
+
+***
+## Simplify terrain check result
+
+There are several parts to this optimization. Each will get its own sub-section below.
+
+Continuing the idea of using the Carry flag for yes/no results instead of the `A` register, there are 8 calls to `legal_move_world_twn`, 4 calls to `legal_move_combat`, and 3 calls to `legal_move_dungeon` that will need their branch type modified for testing the result:
+
+| Meaning | Old API | New API |
+| - | - | - |
+| allowed | A=0 : beq, bpl | C=0 : bcc |
+| denied | A=-1 : bne, bmi | C=1 : bcs |
+
+We will also want to look at the new `collide_terrain` routine, introduced in the previous optimization section, as its return value is relayed directly by both `legal_move_world_twn` and `legal_move_combat` as their own return value.
+
+Where possible, we will try to completely eliminate the finalizing blocks that return fixed "true/false" values, and instead directly return from the code that would otherwise branch to these blocks. The C flag is often already set the way we want it from the CMP instruction that those branches rely on.
+
+
+### World and Towne
+
+With the return value change there is opportunity—necessity, even—to tighten up the X register preservation for `legal_move_world_twn`.
+
+We'd prefer that `collide_terrain` not have to care about that preservation. It would be both cleaner and more compact to do this:
+
+```
+legal_move_world_twn:
+	stx zp_save_reg2
+	[...]
+	jsr collide_terrain
+	ldx zp_save_reg2
+	rts
+
+collide_terrain:
+	[...]
+@allow:
+	lda #$00
+	rts
+@deny:
+	lda #$ff
+	rts
+```
+
+We could not do this before, because doing `ldx` AFTER the `lda` will overwrite the Z flag that calling code needed to check:
+
+```
+	[...]
+	jsr legal_move_world_twn
+	bne @not_allowed    ; BNE - Z from ldx! oops!
+	[...]
+```
+
+We can do it now though, because the C flag is not affected by `ldx`.
+
+```
+	[...]
+	jsr legal_move_world_twn
+	bcs @not_allowed    ; BCS - C unchanged by ldx. SAFE!
+	[...]
+```
+
+2 bytes are saved by relocating the two `ldx zp_save_reg2` steps out of `collide_terrain` and into a single step upon its return.
+
+
+### Collide Terrain
+
+So why is the above edit "necessary" and not merely "desirable"? Because we're about to eliminate these return value blocks entirely:
+
+```
+@allow:
+	lda #$00
+	rts
+@deny:
+	lda #$ff
+	rts
+```
+
+This saves us 6 bytes right away.
+
+We can also compact the following code since we know that dragon and balron are the two highest numbered tiles that exist:
+
+```
+	cmp #tile_dragon
+	beq @fly   ; if =
+	cmp #tile_balron
+	beq @fly   ; if =
+	bne @land
+```
+
+Furthermore, by relocating the "@land" block to immediately follow this code, we can let it fall through and eliminate the BNE instruction.
+
+```
+	cmp #tile_dragon
+	bcs @fly   ; if >=
+@land:
+```
+
+Together this saves us another 6 bytes.
+
+The following sub-sub-sections show changes to the various collision types within `collide_terrain`. It will help to know these symbolic values for Ultima IV's tile sprite sheet:
+
+```
+tile_water_deep = $00
+tile_water_coast = $01
+tile_water_shallow = $02
+tile_water_end = tile_swamp = $03
+```
+
+By game design rules for Ultima IV, "swamp" does not count as "water". I use the "end" naming convention to indicate "one higher than last value in a range" (see [Stack Overflow](https://stackoverflow.com/questions/4504662/)).
+
+#### Phase
+
+For creatures that can "phase" through solid objects but not through water or lightning, the original logic simply tests the terrain for those two cases.
+
+```
+@phase:
+	lda zp_tile_type
+	cmp #tile_water_end  ; 3
+	bcc @deny         ; anything < "end" is water
+	cmp #tile_field_lightning
+	bne @allow        ; everything else is allowed
+	beq @deny         ; lightning denied
+```
+
+Since the water check already makes use of the C flag, we would like to return that result directly. So we will move it to the end and do the lighting check first. Conveniently, when BEQ is taken for lightning, we know that the CMP result will have also set the C flag to 1, which is what we want since that means "deny".
+
+```
+@phase:
+	lda zp_tile_type
+	cmp #tile_field_lightning
+	beq @return        ; Z=1 implies C=1, jump to a known RTS
+```
+
+For water we will have to invert the value of the C flag. We need to deny (C=1) values below (<) "water_end" and allow (C=0) values above or equal (>=), which is the opposite of what CMP will give us. There is a simple trick that will only cost 2 extra bytes: by swapping the arguments to `lda` and `cmp`, we swap the polarity of C. That is, instead of "C=1 if tile >= $03" we have "C=1 if $02 >= tile".
+
+```
+	lda #tile_water_shallow  ; 2
+	cmp zp_tile_type   ; inverted C
+	rts
+```
+
+Despite the extra `lda`, this change still saves us 1 byte overall.
+
+#### Water
+
+For creatures that swim, a simple check is made that the target tile is water. Pirate ships are furthermore excluded from _shallow_ water.
+
+```
+@water:
+	cmp #tile_pirate
+	bne @water_creature
+
+	lda zp_tile_type
+	cmp #tile_water_shallow  ; 2
+	bcc @allow
+	bcs @deny
+
+@water_creature:
+	lda zp_tile_type
+	cmp #tile_water_end      ; 3
+	bcc @allow
+	bcs @deny
+```
+
+In both cases, we would like to directly return the result of the CMP water check. We do not need to invert the C flag as we did with Phase, because we now want water to be allowed (C=0) and non-water denied (C=1) which is the ordinary result of our usual `lda, cmp` sequence.
+
+To accommodate pirates, we'll make use of a different trick. Since the two comparison ranges differ only by 1 (tile >= 2 vs tile >= 3) we can use SBC ("subtract with carry") instead of CMP ("compare"). The two instructions affect the status flags the same way, but SBC conveniently subtracts an additional 1 when given C=0. So by making sure C is set up right beforehand, both cases can be represented by a single SBC instruction. (SBC also changes A while CMP does not, but this is fine since the original code expected A to change, not be preserved.)
+
+After our CMP check to match #tile_pirate, apart from the Z value we're interested in we also observe that C=1 no matter what because no water-bound creatures have a lower number than pirate. This is the C we want for pirates (tile >= 2), so we'll `BEQ` directly to the SBC call, and have non-pirates fall through with a `CLC` (tile >= 3).
+
+```
+@water:
+	cmp #tile_pirate    ; always set C, all water foes are >= pirate
+	beq :+
+	clc     ; make SBC behave like "CMP shallow + 1" (3)
+:	lda zp_tile_type
+	sbc #tile_water_shallow  ; all water foes except pirates allowed in shallow
+	rts
+```
+
+This saves us 10 bytes.
+
+#### Land-bound and Flying
+
+Land creatures need to call `j_blocked_tile` to determine whether the tile is passable terrain (grass, forest, flagstone, brick, etc.) or not (mountain, wall, campire, etc.). Flying creatures make the same call, but also allow water.
+
+```
+@land:
+	lda zp_tile_type
+	jsr j_blocked_tile
+	bpl @return_true
+	bmi @return_false
+
+@fly:
+	lda zp_tile_type
+	cmp #tile_water_end
+	bcc @return_true
+	jsr j_blocked_tile
+	bpl @return_true
+	bmi @return_false
+```
+
+The return value from `j_blocked_tile` is the N flag ("negative") where N=1 means blocked. This is a natural result of its internal looping logic; it will take extra code to move the N value into the C flag with the same parity. Rather than changing that function, which would mean changing the branch type for all the other places that call it, we may as well put the extra code here. It takes just 3 bytes of logic to do this: push the flags onto the stack (PHP), pull them into the A register (PLA), and rotate-left the high bit (N flag) into the C flag.
+
+```
+@land:
+	lda zp_tile_type
+	jmp @return_blocked
+
+@fly:
+	lda zp_tile_type
+	cmp #tile_water_end
+	bcc @return   ; jump to a known RTS
+@return_blocked:
+	jsr j_blocked_tile
+	php    ; convert  bpl => bcc
+	pla    ; and      bmi => bcs
+	rol    ; via bit shifting
+	rts
+```
+
+Fly ends up being the same size, but sharing its code with Land saves us 4 bytes.
+
+### Blocked Tile
+
+While we're here, I notice that `j_blocked_tile` results are only ever tested for "bpl" and "bmi". It is therefore redundant to explicitly set the N flag when we know it is already 1.
+
+```
+@next:
+	dex
+	bmi :+       ; N=1 when BMI branches
+	cmp walkable_tiles,x
+	bne @next
+	rts          ; <<< return N=0 when CMP is EQ
+:	lda #$ff     ; <<< set N=1
+	rts
+```
+
+Removing the lines marked "<<<" saves us another 3 bytes in SUBS.
+
+
+### World and Towne, again
+
+Let's revisit `legal_move_world_twn` now that we've eliminated the @allow and @deny blocks. This causes a problem for three custom checks that rely on jumping directly into those blocks:
+
+```
+legal_move_world_twn:
+	stx zp_save_reg2
+	[...]
+	jsr check_slow_terrain
+	bne @collide_other_foe
+	jmp @deny
+@collide_other_foe:
+	[...]
+	cmp #tile_chest
+	beq @skip
+	jmp @deny
+@skip:
+	[...]
+	cmp player_ypos
+	bne @check_pirate
+	jmp @deny
+@check_pirate:
+	[...]
+	jsr collide_terrain
+	ldx zp_save_reg2
+	rts
+```
+
+We must append a new block to this routine to replace the one we lost. Since we cannot rely on the C flag having any consistent value across the three uses, we'll force a fixed value here with SEC.
+
+We'll also change its label from local "@deny" to global "deny_move" so that we can re-use it from the combat routine later on.
+
+```
+deny_move:
+	ldx zp_save_reg2
+	sec
+	rts
+```
+
+This costs us 4 bytes, but notice that we no longer need the "branch over JMP" structure for the three test cases. That was necessary when the "deny" block in the original code was too far away for branches to reach. Putting this one closer—as I hinted in the "Combine duplicate terrain checks" section above—lets us restructure them to recover more bytes than we spent. We'll invert BEQ/BNE and eliminate the JMP:
+
+```
+legal_move_world_twn:
+	[...]
+	jsr check_slow_terrain
+	beq deny_move
+@collide_other_foe:
+	[...]
+	cmp #tile_chest
+	bne deny_move
+@skip:
+	[...]
+	cmp player_ypos
+	beq deny_move
+@check_pirate:
+	[...]
+```
+
+Incidentally, we can also shave a little execution time (not bytes, alas) by having the `player_ypos` check branch directly to an RTS instead of SEC,RTS. When CMP results in an exact match (Z=1), that always implies C=1 as well, which is the return value that means "deny".
+
+Eliminating the 9 JMP bytes, adding back the cost of `deny_move`, gives us a net savings of 5 bytes.
+
+
+#### X preservation
+
+Can we take one step further, and eliminate `ldx zp_save_reg2` from the new `deny_move` block? Can we actually eliminate `X` preservation altogether?
+
+None of the code within `legal_move_world_twn` changes `X` so we only need to examine the subroutines it calls. If `X` is never changed, there's no need to take special steps to preserve it with `stx / ldx` wrappers.
+
+* `jsr check_slow_terrain` - *SAFE*. Examination of this function shows it does not affect X, neither before nor after my earlier refactor to "Convert terrain check from if/else-if series into table lookup".
+* `jsr j_rand` - *SAFE*. This function also does not affect X.
+* `jsr collide_terrain` - this is the new call; let's look inside it.
+* `jsr j_blocked_tile` - *UNSAFE*. Since this is called from many places, we'd better not alter it.
+
+Oh well, too bad we can't completely eliminate it. At least we learned that `collide_terrain` is the only call that needs protection.
+
+```
+legal_move_world_twn:
+	[...]
+	stx zp_save_reg2
+	jsr collide_terrain
+	ldx zp_save_reg2
+	rts
+deny_move:
+	sec
+	rts
+```
+
+This revision saves us another 2 bytes since we no longer need protection in `deny_move` at all.
+
+
+### Combat
+
+Getting back to replacing `A` register and N flag with C flag, our other client of the `collide_terrain` routine now needs fixing up.
+
+The original authors of this routine took a different approach to "far jumps" than for its cousins in World and Towne. They still lead to the appropriate deny/allow blocks later in `collide_terrain`, but via local mini-blocks as follows:
+
+```
+legal_move_combat:
+	[...]
+	jsr check_slow_terrain
+	beq @deny            ; local
+	[...]
+@is_fleeing:
+	ldx zp_cur_foe_index
+	lda combat_foe_hp,x
+	cmp #hp_fleeing + 1
+	bcc @allow           ; local
+@deny:
+	jmp @collide_deny    ; far jump
+@allow:
+	jmp @collide_allow   ; far jump
+	[...]
+	jsr j_rand
+	and #chance_4
+	bne @deny            ; local
+```
+
+We can patch the two "deny" branches to our new `deny_move` block above, since it is near enough for a branch.
+
+In the case of `is_fleeing`, the result of CMP already yields the C value we want, 0 for Allow and 1 for Deny. So its handler can be replaced with a simple RTS.
+
+There are two other checks for Z=1 a bit later, before `collide_terrain` is reached, that similarly can branch to a known RTS instead of `deny_move`, since Z=1 after CMP always implies C=1 as well.
+
+Our final revision looks like this:
+
+```
+legal_move_combat:
+	[...]
+	jsr check_slow_terrain
+	beq deny_move
+	[...]
+@is_fleeing:
+	ldx zp_cur_foe_index
+	lda combat_foe_hp,x
+	cmp #hp_fleeing + 1  ;sec (deny) if HP > fleeing
+@return:
+	rts
+	[...]
+	jsr j_rand
+	and #chance_4
+	beq deny_move
+	[...]
+	lda combat_foe_cur_y,x
+	cmp dest_y
+	beq @return    ; Z=1 implies C=1
+	[...]
+	lda combat_player_ypos,x
+	cmp dest_y
+	beq @return    ; Z=1 implies C=1
+```
+
+Altering branch types has no effect on byte count, but eliminating the local mini-blocks saves us 5 more bytes.
+
+
+### Dungeon
+
+Like the others, `legal_move_dungeon` has some explicit return blocks that we can easily replace.
+
+```
+@allow:
+	lda #$00
+	rts
+@pop_deny:
+	pla
+@deny:
+	lda #$ff
+	rts
+```
+
+Every branch to "deny" follows this pattern:
+
+```
+	cmp VALUE
+	beq @deny
+```
+
+In all such cases, we can have the "deny" destination be a simple RTS because—as noted earlier—after CMP, Z=1 always imples C=1.
+
+In the cases for "allow", we have no guarantee on the prior value of C so we must CLC and then RTS.
+
+Our revised code looks like this, saving 5 bytes:
+
+```
+@allow:
+	clc
+@deny:    ; Z=1 implies C=1
+	rts
+```
+
+There is only one case that uses "pop_deny", preserving `A` for re-use after masking:
+
+```
+	pha
+	and #dng_tile_foe_mask
+	bne @pop_deny
+	pla
+```
+
+For this we need a SEC before RTS. Since it isn't re-used by anything else, it may as well live here, in-line, at a cost of 3 bytes.
+
+```
+	pha
+	and #dng_tile_foe_mask
+	beq @no_foe
+	pla  ; NEW
+	sec  ; NEW
+	rts  ; NEW
+@no_foe:
+	pla
+```
+
+In total we save 2 bytes.
+
+
+### Other
+
+There are two other minor reductions we can make. One is effectivly a "JUMP here" that can be eliminated.
+
+```
+@facing_south:
+	lda delta_y
+	beq @turn_or_sail
+	bpl @try_sail_n_s
+	bmi @turn_or_sail   ; redundant
+@turn_or_sail:
+```
+
+The other relies on internal knowledge of a subroutine's implementation:
+
+```
+foes_vanquished:
+	[...]
+	jsr j_blocked_tile
+	bmi @done
+	bcc @done   ; dormant
+```
+
+When `j_blocked_tile` matches a blocked tile, its final CMP instruction will have set both N=0 and C=1 flags. If bmi fails to branch, there's no way the bcc can branch.
+
+This reclaims 4 more bytes.
+
+### Summary
+
+All together, 47 bytes are reclaimed in ULT4 and 3 in SUBS.
+
+
+***
+## Convert attack sprite from if/else-if series into table lookup
+
+55 bytes reclaimed in ULT4
+
+### Analysis
+
+The original code tests for each possible foe that can launch a ranged attack, branching to its appropriate sprite assignment block.
+
+```
+get_rangeattack_type:
+	cmp #tile_class_mage
+	beq @attack_blue
+	cmp #tile_lord_british
+	beq @attack_blue
+	cmp #tile_nixie
+	beq @attack_small
+	[...etc]
+	cmp #tile_balron
+	beq @rand_field
+@default:
+	lda #$00
+	rts
+
+@poison:
+	lda #tile_field_poison
+	rts
+@lightning:
+	lda #tile_field_lightning
+	rts
+[...etc]
+@attack_small:
+	lda #tile_attack_small
+	rts
+@rand_field:
+	jsr j_rand
+	and #$03
+	clc
+	adc #tile_field_first
+	rts
+```
+
+This is essentially hard-coded game data. It's not an unreasonable approach for small amounts of data, but for 21 entries it's more compact to use tables.
+
+### Implementation
+
+For indexing the new tables, I've chosen to use the Y register because it is idle in the calling code, while X is allocated for a needed value.
+
+The new routine looks like this:
+
+```
+get_rangeattack_type:
+	ldy #range_table_size - 1
+@next:
+	cmp range_foe,y
+	beq @found
+	dey
+	bne @next   ; loop ends when Y = 0
+@found:
+	lda range_sprite,y
+	bpl @done   ; All attack sprites are < $80; $FF means "random field"
+@rand_field:
+	jsr j_rand
+	and #$03
+	clc
+	adc #tile_field_first
+@done:
+	rts
+
+range_foe:
+	.byte 0
+	.byte tile_class_mage
+	.byte tile_lord_british
+	.byte tile_nixie
+	[...etc]
+	.byte tile_balron
+range_sprite:
+	.byte 0   ; DEFAULT
+	.byte tile_attack_blue
+	.byte tile_attack_blue
+	.byte tile_attack_small
+	[...etc]
+	.byte $ff
+range_table_size = * - range_sprite
+```
+
+
+***
+## Math optimizations
+
+30 bytes reclaimed in ULT4, 3 bytes ADDED in SUBS
+
+### Sign
+
+Earlier I noted that `jsr getsign` only occurs once in SUBS. It turns out there is an identical routine in ULT4.
+
+```
+math_sign:
+	cmp #$00
+	beq @done
+	bmi :+
+	lda #$01
+	rts
+
+:	lda #$ff
+@done:
+	rts
+```
+
+We're better off rolling back the previous optimization and instead exposing the SUBS routine through its jump table API for external use, then replace every JSR `math_sign` in ULT4 with JSR `j_math_sign`.
+
+```
+j_math_sign:
+	jmp getsign
+```
+
+This reclaims 12 bytes in ULT4, adding 3 bytes in SUBS.
+
+### Absolute Value
+
+The tail of the `math_abs` routine is identical to the independent `math_negate` routine.
+
+```
+math_abs:
+	cmp #$00
+	bmi @negate
+	rts
+@negate:
+	eor #$ff
+	clc
+	adc #$01
+	rts
+
+math_negate:
+	eor #$ff
+	clc
+	adc #$01
+	rts
+```
+
+We can eliminate the duplicate section and branch directly to the existing routine. Better yet, we can invert the branch polarity and use BPL to jump to the RTS, letting N=1 fall through to `math_negate`.
+
+Furthermore, we can eliminate the initial `cmp #$00` because the `A` register is always manipulated immediately before calling, which will already set the N flag for our BPL instruction to test.
+
+```
+math_abs:
+	bpl math_done
+math_negate:
+	eor #$ff
+	clc
+	adc #$01
+math_done:
+	rts
+```
+
+This reclaims 9 bytes in ULT4.
+
+### Move count
+
+The game keeps track of how many moves the player has made in a 4-byte BCD counter. For example, after 12,345,678 moves the bytes at `move_counter` would look like this in hexadecimal: `12 34 56 78`.
+
+The types of monsters that can spawn randomly get harder the longer you play.
+
+```
+; Set difficulty based on how long you've been playing
+	lda move_counter
+	bne @foes_hard      ;moves >= 1,000,000
+	lda move_counter + 1
+	cmp #$01
+	bcc @foes_easy      ;moves < 10,000
+	beq @foes_medium    ;moves < 20,000
+	cmp #$03
+	bcs @foes_hard      ;moves >= 30,000
+@foes_medium:
+	lda #$07     ;mask, orc - wisp
+	jmp @choose_monster
+@foes_easy:
+	lda #$03     ;mask, orc - snake
+	jmp @choose_monster
+@foes_hard:
+	lda #$0f     ;mask, orc - balron
+@choose_monster:
+```
+
+The first check prevents "wrap around" back to easy every time the low 3 bytes overflow past `.. 99 99 99` to `.. 00 00 00`.
+
+At first glance, the next three checks look sequential, easy -> medium -> hard. But there is a "fall through" case after hard, so we really have four code paths for values of `A`: $00 easy, $01 medium, $03+ hard, $02 medium. This can be tightened up as follows:
+
+```
+	lda move_counter + 1
+	beq @foes_easy      ;moves < 10,000
+	cmp #$03
+	bcs @foes_hard      ;moves >= 30,000
+@foes_medium:           ;moves >= 20,000 and < 30,000
+```
+
+This saves 4 bytes. We can save 2 more by replacing both 3-byte JMP `@choose_monster` with 2-byte BNE `@choose_monster`, since Z flag is  guaranteed 0 after the given LDA values. (Note however, BNE executes 1 cycle slower than JMP. This doesn't matter for Ultima IV but beware of adopting this technique in other projects where speed might matter.)
+
+### Favorable Wind
+
+By game design, sailing movement is allowed 1/4 of the time if the player sails upwind, 3/4 of the time sailing downwind, and always allowed when tacking across wind.
+
+To calculate movement success, the game first compares whether the direction wind is blowing from matches the direction player is traveling toward (upwind). Then it inverts the wind direction value and compares again (downwind). If neither matches, then it doesn't matter whether it's coming from left or right relative to the travel direction, it is allowed (tacking).
+
+```
+is_wind_favorable:
+	cmp wind_direction
+	beq @upwind
+	clc
+	adc #$02     ;opposite
+	and #$03     ;modulo
+	cmp wind_direction
+	bne @yes
+@downwind:
+```
+
+Direction values are 0,1,2,3 for West, North, East, South, respectively. The retail code calculates "opposite direction" with the formula "(dir + 2) MOD 4". A simpler way is to consider these values in binary as b00,b01,b10,b11 and use the formula "dir ^ b10" to invert the upper bit.
+
+```
+is_wind_favorable:
+	cmp wind_direction
+	beq @upwind
+	eor $02      ;opposite
+	cmp wind_direction
+	[...]
+```
+
+This reclaims 3 bytes in ULT4.
+
 
 ***
 # Discarded Changes
@@ -3855,13 +5383,13 @@ This code is unreachable without cheating because the name of player 3 can never
 I'm inclined to believe this feature was deliberately abandoned. There is evidence of other abandoned or unfinished messages in the code, such as the unused "GO AWAY!" response when talking with a hostile or reluctant NPC. Since resurrection can be purchased at any healer for a reasonable price that can be earned with roughly six combat victories, it doesn't seem necessary to re-balance the game by reviving or repairing this feature.
 
 ### Fix
-Declined. Left as is.
+Declined. Observable behavior left unchanged. Dormant code removed to make room for other changes.
 
 ***
 ## Enforce limit on character-class foes
 
 ### Symptom
-There is a flaw in some dormant code that attempts to enforce a limit on the number of foes that will appear in the combat arena. This was discovered while studying the code for symbolication.
+There is a flaw in some dormant code that attempts to enforce a limit on the number of foes that will appear in the combat arena. This was discovered while studying and symbolicating the code.
 
 ### Analysis
 There are two sections of code that calculate the number of foes: one is general-purpose, the other is specific to townes (but not inns).
@@ -3873,7 +5401,7 @@ Here is where the decision is made whether to use the general 'set_foe_count' or
 initialize_arena:
 $707C: A5 0B               LDA game_mode
 $707E: C9 82               CMP #mode_combat_inn
-$7080: F0 06               BEQ +
+$7080: F0 06               BEQ :+
 $7082: 85 E8               STA game_mode_pre_combat
 $7084: A9 80               LDA #mode_combat_wandering
 $7086: 85 0B               STA game_mode
@@ -3936,4 +5464,4 @@ If you dismount in a towne from a horse you are riding, you can attack it and en
 This seems unintentional, as you cannot do the same on the world map. Like the error of attackable chests, it's an artifact that all object slots are treated as NPCs in a towne, and a dismounted horse uses one of those slots.
 
 ### Fix
-We could add a case for horses to the "not attackable" exemption check, alongside whirlpools and twisters. However, it sort of makes sense that a horse - as a creature - could be attacked. So I left it alone.
+We could add a case for horses to the "not attackable" exemption check, alongside whirlpools and twisters. However, it sort of makes sense that a horse—as a creature—could be attacked. So I left it alone.
