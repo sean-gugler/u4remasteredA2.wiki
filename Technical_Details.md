@@ -1,18 +1,20 @@
-WARNING: Parts of this file contain gameplay SPOILERS!
+This document details all the modifications introduced by the [Ultima IV Remastered project](https://github.com/sean-gugler/u4remasteredA2). Only deviations from the retail published edition are covered here. To learn more about UN-modified behaviors I encourage you to examine the project's source code and the comments within.
+
+WARNING: Parts of this document contain gameplay SPOILERS!
 
 NOTE: I've chosen to style "Mockingboard" without a capital "B"—even though several other writers style it as "MockingBoard"—because that is how it is styled on a [disk label](https://archive.org/download/sweet-micro-systems-mockingboard-presents-holiday-music/Diskette%20Label.jpeg) published in 1984 by Sweet Micro Systems themselves, creators of the Mockingboard.
 
 Patching code in source vs. binary
 ----------
-Many of the patches seen here were initially made years ago to the binary program itself, first in MagerValp's "Gold" edition and later in his "Remastered" edition. These patches had to be very careful not to add or remove bytes, as that would cause problems with Jump and Branch instructions elsewhere in the program.
+The original source for this game is not available. Many of the modifications shown here were initially made years ago to the C64 version of the binary program itself by MagerValp, first in his "Gold" edition and later in his "Remastered" edition. Binary patches had to be very careful not to add or remove bytes, as that would cause problems with Jump and Branch instructions elsewhere in the program.
 
-Since I have reconstructed full assembly source for the entire game, I found it more expedient (and byte-saving) in many cases to simply alter the source in-place and recompile, allowing Jump and Branch instructions to be recalculated by the assembler. The byte saving was necessary due to the tighter memory constraints imposed by the presence of DOS, which wasn't an issue on the C64 where there was plenty of unused memory to fit the patches and trainers. However, this means that any binary-patching mods you may find elsewhere will not work properly with this edition. I encourage you instead to fork the project and re-implement those mods in the source.
+Since I have reconstructed full assembly source that can replicate the entire game, I found it more expedient (and byte-saving) in many cases to simply alter the source in-place and recompile, allowing Jump and Branch instructions to be recalculated by the assembler. The byte saving was necessary due to the tighter memory constraints imposed by the presence of Apple DOS, which wasn't an issue on the C64 where there was plenty of unused memory to fit the patches and trainers. However, this means that any binary-patching mods you may find elsewhere will not work properly with this edition. I encourage you instead to fork the project and re-implement those mods in the source.
 
 Patching binary data
 ----------
-Some files represent game-specific data, not 6502 Assembly code. These files can be patched with '.prg.patch' files in this project.
+Some game files consist of resource data, not 6502 Assembly code. These files can be patched with '.prg.patch' files in this project.
 
-The offsets listed in these patch files are relative to the .PRG files that are generated while building this project. As you can see, these offsets will be different from what you'd find by inspecting the byte streams directly on the Apple II:
+The offsets listed in these patch files are relative to the .PRG files that are generated while building this project. These offsets will be different from what you'd find by inspecting the byte streams directly on the Apple II, as you can see in this comparison:
 
 * `[ADDRESS][LENGTH][DATA...]` on Apple disk
 * `[ADDRESS][DATA...]` in project .PRG file
@@ -26,13 +28,13 @@ Once loaded in Apple II memory, only the data is present. The address and length
 
 Save Compability
 ----------
-The file format for saved games is preserved. The Britannia disk for this edition and the retail edition can be freely exchanged, even while the game is running. The one exception is a game saved in the dungeon: the retail edition will improperly interpret that file and behave erratically if you attempt to load it.
+The file format for saved games is preserved. The Britannia disk for the "remastered" edition and the retail edition can be freely exchanged, even while the game is running. The one exception is a game saved in the dungeon: the retail edition did not support dungeon saving, so it will improperly interpret that file and behave erratically if you attempt to load it.
 
 
 OVERVIEW OF CHANGES
 ----------
 **KEY:**
-- (M) = ported from MagerValp's edition for C64
+- (M) = ported to Apple from MagerValp's C64 edition
 - (G) = implemented by Gugler, his own discovery
 - (E) = implemented by Gugler, from external report
 
@@ -87,6 +89,7 @@ OVERVIEW OF CHANGES
 - (G) Ankh doesn't immediately update after attacking townsfolk and losing virtues.
 - (E) Lord British says Moonglow is on the wrong island.
 - (E) The conversational response to "LOOK" has a redundant word.
+- (E) After donating blood, healer's name always becomes "Pendragon".
 
 ### Enhancements
 - (M) Allow quit-&-save in dungeon.
@@ -2286,6 +2289,38 @@ This mistake was corrected on a later pressing of the game, apparently. The "Ult
 
 ### Fix
 The official patch replaced the letter 'A' with a space. When recompiling from source, we can simply delete both 'A' and the space before it.
+
+
+***
+## After donating blood, healer's name always becomes "Pendragon".
+
+### Symptom
+Each healer has a unique name. No matter which healer you visit, though, after donating blood the game prints thier name as "Pendragon" thereafter.
+
+### Analysis
+The delay routine while donating blood uses the zero-page address `$EA` to count down the delay. This is the same address used to store the "current shop" number. This is mostly harmless, since it is only consulted for offset in the string table, such as when printing the healer's name.
+
+In looking for a better zero-page address to use, we may as well choose one that is already used in the healer shop module `SHP5.s`. It is tempting to re-use `zp_count` since its other use is well-localized and temporary, and semantically it makes good sense for a delay value. Unfortunately that address (`$F0`) is also used somewhere inside the call to `j_update_view` within the delay loop.
+
+Instead we'll re-use `$D8`. That address is stable and otherwise unmodified during the loop. Its existing symbol `zp_price` makes no sense here though, so we'll introduce a new symbol `zp_delay` at the same address.
+
+### Fix
+At the top of `SHP5.s`, add the new symbol:
+```
+zp_delay = $d8  <-- added
+zp_price = $d8
+zp_index = $ea
+zp_count = $f0
+```
+
+In the `yes_donate` routine, replace `zp_index` with `zp_delay`:
+```
+	lda #$0a     ;delay 10 update cycles
+	sta zp_delay       ; <-- was zp_index
+:	jsr j_update_view
+	dec zp_delay       ; <-- was zp_index
+	bne :-
+```
 
 
 ***
