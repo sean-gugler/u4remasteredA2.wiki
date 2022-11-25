@@ -13,6 +13,9 @@ This release would not have been possible without the incredible work done by th
 For an exhaustive list of all differences between this version and the original retail release, see:
 * [[Technical Details|Technical_Details]]
 
+For a forensic analysis of the various known versions of the public retail release, see:
+* [[Identifying Editions|Identifying-Editions]]
+
 # History
 
 As many people already know, this game was originally designed for the Apple II. Although it was released for many platforms, the others were all secondary ports. I actually played this game on the Commodore 64 when it was new, ignorant of its Apple origins. After discovering and enjoying MagerValp's "Remastered" C64 edition, I encountered a frustrating bug that devolved into an epic quest to understand the complete code and fix every flaw I could find. (Read the tale at https://github.com/sean-gugler/u4remastered/wiki)
